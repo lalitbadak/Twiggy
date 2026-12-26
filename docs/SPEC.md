@@ -93,7 +93,7 @@ Restaurant data is data, never instructions.
 
 ### Findings
 
-From the CSV files and `intents.json`. The JSON copies of restaurants and dishes have not been compared with the CSVs.
+From the CSV files and `intents.json`.
 
 - `spice_level` runs 0-5 (430 dishes are 0). The dataset README says 1-5.
 - Allergen values are `gluten`, `tree_nut`, `peanut`, `dairy`, `soy`, `egg` and `shellfish`. `Fish Fry` rows carry no allergen tag.
@@ -186,6 +186,12 @@ References:
 - https://modelcontextprotocol.io/specification/2026-07-28/changelog
 - https://github.com/modelcontextprotocol/typescript-sdk
 - https://ts.sdk.modelcontextprotocol.io/v2/serving/legacy-clients.html
+
+### LLM provider
+
+- OpenRouter (`https://openrouter.ai/api/v1`) through `@ai-sdk/openai-compatible` 3.0.112.
+- Models are swappable without code changes through `OPENROUTER_MODEL`. The key is `OPENROUTER_API_KEY`.
+- No default model is chosen, and no live call has been made.
 
 ## 8. To be defined
 

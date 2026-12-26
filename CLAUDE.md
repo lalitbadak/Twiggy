@@ -17,6 +17,11 @@ Read [docs/SPEC.md](docs/SPEC.md) before any task. Log each finished sub-step in
   - (c) risk or trade-off
 - Some items are named in the spec but not defined. Do not invent them. Ask when the step that needs them starts.
 
+## Proactive Suggestions
+
+- You are encouraged to use your own engineering judgment and proactively suggest improvements, edge cases, UX polish, or cleaner designs at any step.
+- Always propose them first under a brief "Optional Suggestions" section and wait for manual approval before implementing them.
+
 ## Git safety
 
 - This folder is its own git repository on branch `main`. It sits inside an unrelated outer repository, so run git commands only from within this folder.
