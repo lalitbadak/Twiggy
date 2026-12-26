@@ -5,6 +5,13 @@
   "engines": {
     "node": "26.x"
   },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "typecheck": "next typegen && tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run --passWithNoTests"
+  },
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.112",
     "@ai-sdk/react": "4.0.216",

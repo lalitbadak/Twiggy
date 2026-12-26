@@ -11,7 +11,7 @@ Read [docs/SPEC.md](docs/SPEC.md) before any task. Log each finished sub-step in
 ## Changing locked rules
 
 - Locked rules are additive. Change one only when there is a proven defect.
-- Do not apply your own suggestions. List them under "Proposed Additions (Needs Approval)" with:
+- Do not apply your own suggestions. A change to a locked rule or to docs/SPEC.md goes under "Proposed Additions (Needs Approval)" with:
   - (a) what it is
   - (b) why it helps, with evidence (cited source or exact file finding; label anything unverified)
   - (c) risk or trade-off
@@ -21,6 +21,7 @@ Read [docs/SPEC.md](docs/SPEC.md) before any task. Log each finished sub-step in
 
 - You are encouraged to use your own engineering judgment and proactively suggest improvements, edge cases, UX polish, or cleaner designs at any step.
 - Always propose them first under a brief "Optional Suggestions" section and wait for manual approval before implementing them.
+- Use "Optional Suggestions" for polish and design ideas. Anything that changes a locked rule or the spec goes under "Proposed Additions (Needs Approval)".
 
 ## Git safety
 

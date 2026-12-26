@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-26: Sub-Step 0g
+
+- Split the suggestion headings in `CLAUDE.md` and added `.gitattributes` (`data/** -text`).
+- Added `tsconfig.json`, `next.config.ts`, `postcss.config.mjs`, `eslint.config.mjs`, `vitest.config.mts`, `drizzle.config.ts` and `.env.example`.
+- Added placeholder `app/layout.tsx`, `app/page.tsx` and `app/globals.css`, and the `dev`, `build`, `typecheck`, `lint` and `test` scripts.
+- `typecheck`, `lint` and `build` passed. `test` exited 0 with no test files.
+- Renamed `vitest.config.ts` to `vitest.config.mts`, which cleared a Vite CommonJS warning.
+- Added `next-env.d.ts` to `.gitignore`.
+- Re-added `data/` with `--renormalize` so its files are stored without line-ending conversion.
+- Next added `allowJs: true` to `tsconfig.json`.
+- `drizzle.config.ts` has not been run.
+- Committed, not pushed.
+
 ## 2026-12-26: Sub-Step 0f
 
 - `npx tsx` ran a one-line script, so the `esbuild` copy used by `tsx` works. The copies under `drizzle-kit` are not tested.

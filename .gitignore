@@ -10,4 +10,5 @@ playwright-report/
 test-results/
 *.log
 *.tsbuildinfo
+next-env.d.ts
 .claude/settings.local.json
