@@ -91,64 +91,83 @@ export function parseInput<S extends z.ZodType>(schema: S, input: unknown): Resu
   return refuse("INVALID_INPUT", problems);
 }
 
-// Input schemas, shared so REST and MCP accept exactly the same things.
+// Input schemas, shared so REST and MCP accept exactly the same things. The descriptions are
+// what an assistant reads in the MCP tool list.
 
 const diet = z.enum(dietType.enumValues);
 const allergenWords = z.array(z.string().max(40)).max(20);
+const excluded = allergenWords
+  .optional()
+  .describe("Allergens to avoid for this request, as well as the profile's.");
 const spice = z.int().min(0).max(5);
 const catalogId = z.string().min(1).max(20);
 const recordId = z.string().min(1).max(60);
 const rupees = z.int().positive();
+const restaurantId = catalogId.describe("A restaurant id such as R001.");
+const dishId = catalogId.describe("A dish id such as D0001.");
 
 export const searchInput = z.object({
-  city: z.string().max(40).optional(),
-  query: z.string().trim().max(80).optional(),
+  city: z.string().max(40).optional().describe("Only the user's own city is accepted."),
+  query: z.string().trim().max(80).optional().describe("Words from a dish or restaurant name."),
   cuisine: z.string().trim().max(40).optional(),
-  diet: diet.optional(),
-  exclude_allergens: allergenWords.optional(),
-  min_spice: spice.optional(),
+  diet: diet.optional().describe("Can only narrow the profile's diet, never widen it."),
+  exclude_allergens: excluded,
+  min_spice: spice.optional().describe('Spice level 0 to 5. "Spicy" means 3 or higher.'),
   max_spice: spice.optional(),
-  max_price: rupees.optional(),
+  max_price: rupees.optional().describe("Highest price of one dish, in rupees."),
   min_rating: z.number().min(0).max(5).optional(),
-  max_eta_minutes: z.int().positive().optional(),
-  include_closed: z.boolean().optional(),
+  max_eta_minutes: z.int().positive().optional().describe("Longest delivery time in minutes."),
+  include_closed: z.boolean().optional().describe("Also list restaurants that can't take orders."),
   sort: z.enum(["rating", "eta", "price"]).default("rating"),
-  limit: z.int().min(1).max(20).default(10),
+  limit: z.int().min(1).max(20).default(10).describe("How many restaurants to return."),
 });
 
 export const menuInput = z.object({
-  restaurant_id: catalogId,
-  diet: diet.optional(),
-  exclude_allergens: allergenWords.optional(),
+  restaurant_id: restaurantId,
+  diet: diet.optional().describe("Can only narrow the profile's diet, never widen it."),
+  exclude_allergens: excluded,
 });
 
 const safetyChoices = {
-  exclude_allergens: allergenWords.optional(),
-  accept_unchecked_allergens: z.boolean().optional(),
+  exclude_allergens: excluded,
+  accept_unchecked_allergens: z
+    .boolean()
+    .optional()
+    .describe("Only after the user agrees to go ahead despite allergens with no dish data."),
 };
 
 export const addItemInput = z.object({
-  dish_id: catalogId,
-  quantity: z.int().min(1).max(1000).default(1),
+  dish_id: dishId,
+  quantity: z.int().min(1).max(1000).default(1).describe("How many to add, on top of the cart."),
   ...safetyChoices,
 });
 
 export const setQuantityInput = z.object({
-  dish_id: catalogId,
-  quantity: z.int().min(0).max(1000), // 0 removes the dish
+  dish_id: dishId,
+  quantity: z.int().min(0).max(1000).describe("The new quantity. 0 removes the dish."),
   ...safetyChoices,
 });
 
-export const removeItemInput = z.object({ dish_id: catalogId });
+export const removeItemInput = z.object({ dish_id: dishId });
 
-export const previewInput = z.object({ budget: rupees.optional(), ...safetyChoices });
-
-export const placeInput = z.object({
-  confirmation_id: recordId,
-  confirm_large_order: z.boolean().optional(),
+export const previewInput = z.object({
+  budget: rupees
+    .optional()
+    .describe("A budget the user stated for this order, in rupees. It is a hard cap."),
+  ...safetyChoices,
 });
 
-export const trackInput = z.object({ order_id: recordId.optional() }); // none = latest order
+export const placeInput = z.object({
+  confirmation_id: recordId.describe("From preview_order, after the user said yes to it."),
+  confirm_large_order: z
+    .boolean()
+    .optional()
+    .describe("Only after a second confirmation from the user, for totals above ₹2,000."),
+});
+
+export const trackInput = z.object({
+  order_id: recordId.optional().describe("Leave out for the latest order."),
+});
 
 export const cancelInput = z.object({ order_id: recordId });
 

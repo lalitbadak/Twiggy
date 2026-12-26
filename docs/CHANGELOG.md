@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-26: Step 4
+
+- Added the shared tool layer in `lib/tools/` (12 tools with zod input and output schemas) and the MCP server in `lib/mcp/` and `app/mcp/route.ts`: stateless Streamable HTTP, a bearer MCP token per user and an `Origin` check.
+- Added `getProfile` (`lib/commerce/profile.ts`) for `get_profile`, and descriptions on the shared input schemas. `lib/api/respond.ts` now exports `describeError`, and `withRequestId` passes the request id on.
+- Added `MCP_ALLOWED_ORIGINS` to `.env.example`, and P28, P29 and an MCP server section to `docs/SPEC.md`.
+- Added `tests/mcp-tools.test.ts`, `tests/mcp-http.test.ts` and `tests/helpers/mcp.ts` (50 tests): both handshakes, all 12 tools, token and `Origin` refusals, user isolation, and the same refusals over MCP and REST.
+- No migration or new package.
+- `typecheck`, `lint`, `test` (267 passed) and `build` all passed.
+- Live check of the built app against Neon, with both handshakes and 2 temporary eval users: 66 checks passed, including one order from 5 concurrent `place_order` calls and no restaurant description in any result. The test rows were deleted and the server stopped. The slowest call took 7.5 s, against a 10 s query timeout.
+- An earlier run stopped on a network drop (a query read timeout, then a failed DNS lookup) after 34 checks. Its test rows were deleted too.
+- Not checked with MCP Inspector, Cursor or Claude Desktop. Genie and its Zero-Action guard are not built. `/mcp` has no rate limit.
+- Committed, not pushed.
+
 ## 2026-12-26: Neon verification and pool error handling
 
 - Ran the migration (10 tables) and the seed against Neon (Postgres 18.7): 120 restaurants and 3,000 dishes, every field matching `data/`. A second seed run left counts and contents identical.

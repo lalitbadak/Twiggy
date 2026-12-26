@@ -41,7 +41,7 @@ export function send<T>(result: Result<T>, successStatus = 200): Response {
  * What went wrong, for the log. Database errors carry the query's values (emails, addresses,
  * token hashes) in their message, so only the underlying cause and the stack are kept.
  */
-function describe(error: unknown): string {
+export function describeError(error: unknown): string {
   if (!(error instanceof Error)) return "A non-error value was thrown.";
   const reason =
     error.cause instanceof Error ? error.cause.message : error.message.split("\nparams:")[0];
@@ -57,15 +57,15 @@ function describe(error: unknown): string {
 /** Gives the response an X-Request-Id, and logs anything unexpected under the same id. */
 export async function withRequestId(
   request: Request,
-  work: () => Promise<Response>,
+  work: (requestId: string) => Promise<Response>,
 ): Promise<Response> {
   const requestId = crypto.randomUUID();
   let response: Response;
   try {
-    response = await work();
+    response = await work(requestId);
   } catch (error) {
     const { pathname } = new URL(request.url);
-    console.error(`[${requestId}] ${request.method} ${pathname} ${describe(error)}`);
+    console.error(`[${requestId}] ${request.method} ${pathname} ${describeError(error)}`);
     response = failure(500, "INTERNAL", "Something went wrong.");
   }
   response.headers.set("X-Request-Id", requestId);

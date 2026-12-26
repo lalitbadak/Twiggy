@@ -197,6 +197,8 @@ From the CSV files and `intents.json`.
 | P27 | The commerce REST routes also accept a bearer MCP token. Profile and token routes stay cookie-only. |
 | OS7 | Every API error is `{ "error", "code", "details"? }`. |
 | OS8 | Every response from an API route handler has a server-made `X-Request-Id`. A 500 is logged under it, without params, headers, cookies, query strings or bodies. |
+| P28 | The optional extension tools are `update_cart_item`, `remove_from_cart`, `clear_cart` and `get_profile`, for 12 tools in total. |
+| P29 | `/mcp` refuses a request whose `Origin` hostname is neither localhost nor listed in `MCP_ALLOWED_ORIGINS`. A request with no `Origin` passes. |
 
 ### REST API
 
@@ -229,6 +231,31 @@ A thin layer over `lib/commerce/`. Sign-in is the session cookie or a bearer MCP
 
 The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `RATE_LIMITED` (429).
 
+### MCP server
+
+`/mcp` serves Streamable HTTP with no sessions: each `POST` is checked and answered on its own, and `GET` and `DELETE` return 405. Clients that open with `server/discover` or with `initialize` are both served (P14). The tool list is in `lib/tools/`, which Genie will use too.
+
+| Tool | Engine function |
+|---|---|
+| `search_restaurants` | `searchRestaurants` |
+| `get_menu` | `getMenu` |
+| `add_to_cart` | `addItem` |
+| `view_cart` | `getCart` |
+| `preview_order` | `previewOrder` |
+| `place_order` | `placeOrder` |
+| `track_order` | `trackOrder` |
+| `cancel_order` | `cancelOrder` |
+| `update_cart_item` (P28) | `setQuantity` |
+| `remove_from_cart` (P28) | `removeItem` |
+| `clear_cart` (P28) | `clearCart` |
+| `get_profile` (P28) | `getProfile`: diet, allergens, default budget and city only |
+
+- Only a bearer MCP token signs in, and the user comes only from it. A session token or cookie is refused.
+- A refused call is a tool result with `isError`, and its text is the OS7 shape `{ "error", "code", "details"? }`. Arguments outside the schema give the SDK's validation message instead.
+- A bad token (401) and a refused `Origin` (403) use the OAuth and JSON-RPC error shapes of the protocol, not OS7.
+- Every response is `Cache-Control: no-store` and has an `X-Request-Id`.
+- No CORS headers are sent, so a web page on another origin can't use `/mcp`, even from a listed hostname.
+
 ### P8: not locked until verified
 
 Candidate: MCP TypeScript SDK v2, `createMcpHandler` from `@modelcontextprotocol/server`, `legacy: 'stateless'`, with Origin validation.
@@ -240,6 +267,8 @@ Verify before locking:
 - Client compatibility: MCP Inspector, Cursor, Claude Desktop, and the agent framework's MCP client.
 
 Bearer auth tests and handshake/error tests stay intact.
+
+Checked on 2026-12-26 with `@modelcontextprotocol/server` and `client` 2.6.0: the exports used exist, the package asks for Node 20 or newer, and the official client connects with both handshakes. MCP Inspector, Cursor, Claude Desktop and the agent framework's client are not checked, so P8 stays unlocked.
 
 References:
 
@@ -260,7 +289,6 @@ Ask when the step starts. Do not invent.
 | Step | Item |
 |---|---|
 | 4 | The Zero-Action Genie guard rule |
-| 4 | Names of the optional extension tools |
 | 5 | The 6 routes |
 | 5 | Safety Strip text |
 | 6 | The 6 test buckets |
