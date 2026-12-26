@@ -1,8 +1,7 @@
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
-import { describeError } from "../api/respond";
-import type { ErrorCode } from "../auth/http";
 import type { CommerceContext } from "../commerce/types";
 import { TOOLS, type Tool } from "../tools/definitions";
+import { runTool } from "../tools/run";
 
 export const INSTRUCTIONS = [
   "Twiggy orders food in India. Prices are whole rupees (₹).",
@@ -17,34 +16,16 @@ export const INSTRUCTIONS = [
 
 const textOf = (value: unknown) => [{ type: "text" as const, text: JSON.stringify(value) }];
 
-/** A failed tool call, in the same shape as a REST API error (OS7). */
-const failed = (
-  error: string,
-  code: ErrorCode,
-  details?: Record<string, unknown>,
-): CallToolResult => ({
-  isError: true,
-  content: textOf({ error, code, ...(details && { details }) }),
-});
-
-/** Never throws: the SDK sends a thrown message to the client, and database errors carry values. */
-async function runTool(
+async function answer(
   tool: Tool,
   ctx: CommerceContext,
   input: object,
   requestId: string,
 ): Promise<CallToolResult> {
-  try {
-    const result = await tool.run(ctx, input);
-    if (!result.ok) return failed(result.message, result.code, result.details);
-    return {
-      structuredContent: result.data as Record<string, unknown>,
-      content: textOf(result.data),
-    };
-  } catch (error) {
-    console.error(`[${requestId}] ${tool.name} ${describeError(error)}`);
-    return failed("Something went wrong.", "INTERNAL", { request_id: requestId });
-  }
+  const outcome = await runTool(tool, ctx, input, requestId);
+  return outcome.ok
+    ? { structuredContent: outcome.data, content: textOf(outcome.data) }
+    : { isError: true, content: textOf(outcome.failure) };
 }
 
 /** A server for one request and one user. Nothing is kept between requests. */
@@ -67,7 +48,7 @@ export function createServer(ctx: CommerceContext, requestId: string): McpServer
           openWorldHint: false,
         },
       },
-      (input: unknown) => runTool(tool, ctx, input as object, requestId),
+      (input: unknown) => answer(tool, ctx, input as object, requestId),
     );
   }
   return server;

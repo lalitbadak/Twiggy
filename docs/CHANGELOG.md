@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-26: Step 5a
+
+- Added Genie's backend: `POST /api/genie` (`app/api/genie/route.ts`) and `lib/genie/` (route checks, streaming reply, Zero-Action guard, the reading of the user's message, state, prompt, OpenRouter model).
+- Moved the tool error wrapper to `lib/tools/run.ts`. `/mcp` and Genie both use it.
+- Added the `genie_state` table (migration `0001`), a limit of 30 messages per user per 10 minutes, and the error codes `GENIE_UNAVAILABLE` and `CONFIRM_FIRST`. No new package.
+- Added the stated-budget cap (P35, `lib/genie/budget.ts`), kept per chat in a new `genie_state.budgets` column (migration `0002`).
+- Recorded P30 to P35, a Genie section and the 6 routes in `docs/SPEC.md`.
+- Added `tests/genie-intent.test.ts` and `tests/genie-chat.test.ts`: a scripted hostile model, all 40 sample intents, budget traps and non-budget numbers, the two-yes flow above ₹2,000, stale, cross-chat and cross-user yeses, no restaurant description in prompts or replies, and the route's auth, headers and rate limit.
+- `typecheck`, `lint`, `test` (505 passed) and `build` all passed.
+- Applied migration `0001` to Neon: `genie_state` exists, 11 tables, catalog counts unchanged. Migration `0002` is not applied to Neon yet.
+- No live model call: `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` are not in `.env.local`. Genie has not run against a real model or against Neon.
+- Fixed before commit: "Masala Dosa" sits inside "Mysore Masala Dosa", so asking for the second could have added the first unasked.
+- Known limits: a dish sold by several restaurants is added from the one the model picks, and a budget phrased some other way is not read by the code. The 5b client must send only recent text, since a request over 500 KB is refused.
+- Committed, not pushed.
+
 ## 2026-12-26: Step 4
 
 - Added the shared tool layer in `lib/tools/` (12 tools with zod input and output schemas) and the MCP server in `lib/mcp/` and `app/mcp/route.ts`: stateless Streamable HTTP, a bearer MCP token per user and an `Origin` check.

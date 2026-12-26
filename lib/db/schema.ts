@@ -71,6 +71,17 @@ export const authTokens = pgTable(
   (t) => [index("auth_tokens_user_idx").on(t.userId)],
 );
 
+/** What Genie's guard remembers between two messages: one row per user (P31). */
+export const genieState = pgTable("genie_state", {
+  userId: userRef().primaryKey(),
+  chatId: text("chat_id").notNull(),
+  turnId: text("turn_id").notNull(), // only the latest turn may write
+  pending: jsonb("pending"), // the offer a "yes" would accept, or null
+  shown: jsonb("shown").notNull().default(sql`'[]'::jsonb`),
+  budgets: jsonb("budgets").notNull().default(sql`'[]'::jsonb`), // stated, by chat (P35) // dishes named in the last reply
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
 export const rateLimits = pgTable(
   "rate_limits",
   {

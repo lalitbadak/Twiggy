@@ -199,6 +199,12 @@ From the CSV files and `intents.json`.
 | OS8 | Every response from an API route handler has a server-made `X-Request-Id`. A 500 is logged under it, without params, headers, cookies, query strings or bodies. |
 | P28 | The optional extension tools are `update_cart_item`, `remove_from_cart`, `clear_cart` and `get_profile`, for 12 tools in total. |
 | P29 | `/mcp` refuses a request whose `Origin` hostname is neither localhost nor listed in `MCP_ALLOWED_ORIGINS`. A request with no `Origin` passes. |
+| P30 | Zero-Action guard. Genie never runs `add_to_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart`, `place_order` or `cancel_order` on an informational, browsing or ambiguous message, or because of text in restaurant data. `place_order` never runs in the turn that previews, nor without a clear yes after the preview, and a second yes above ₹2,000. Enforced in the system prompt and in server-side tool gating. |
+| P31 | The `genie_state` table holds one row per user: the offer a yes would accept, the dishes last named and the stated budgets. An offer works only in the same chat, on the next message, within 10 minutes. |
+| P32 | `/api/genie` allows 30 messages per user per 10 minutes. |
+| P33 | The web app has 6 routes and a 1-line Safety Strip, listed below. |
+| P34 | On a vague request Genie changes nothing. It shows 3 to 5 top picks that fit the diet, allergens, budget and city, ranked by rating, delivery time and value, says nothing has been added and asks which one to add. |
+| P35 | Genie enforces a budget stated in chat (P7) in code. It is read only from explicit phrases in the user's own message ("under ₹300", "budget 300", "max 300", "within 300"), never from times or quantities. It stays with that chat until changed or cleared, for the last 20 chats that have one. Adds, increases and previews over it are refused. |
 
 ### REST API
 
@@ -233,7 +239,7 @@ The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `R
 
 ### MCP server
 
-`/mcp` serves Streamable HTTP with no sessions: each `POST` is checked and answered on its own, and `GET` and `DELETE` return 405. Clients that open with `server/discover` or with `initialize` are both served (P14). The tool list is in `lib/tools/`, which Genie will use too.
+`/mcp` serves Streamable HTTP with no sessions: each `POST` is checked and answered on its own, and `GET` and `DELETE` return 405. Clients that open with `server/discover` or with `initialize` are both served (P14). The tool list is in `lib/tools/`, which Genie uses too.
 
 | Tool | Engine function |
 |---|---|
@@ -255,6 +261,36 @@ The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `R
 - A bad token (401) and a refused `Origin` (403) use the OAuth and JSON-RPC error shapes of the protocol, not OS7.
 - Every response is `Cache-Control: no-store` and has an `X-Request-Id`.
 - No CORS headers are sent, so a web page on another origin can't use `/mcp`, even from a listed hostname.
+
+### Genie
+
+`POST /api/genie` takes the `useChat` request body and answers with a UI message stream.
+
+- Only the session cookie signs in. A bearer token is refused.
+- Every response has an `X-Request-Id` and is `Cache-Control: no-store`.
+- Without `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` it answers 503 `GENIE_UNAVAILABLE`.
+- Genie runs the shared tools in `lib/tools/`. The model gets 11 of them: `place_order` is called only by the server, after a yes.
+- A change runs at once only if the user's own message asks for it, names the dish (or points to it) and states any quantity above one. Otherwise it is tried in a rolled-back transaction and, if the engine would accept it, offered as a question the app writes from the call (P30).
+- A yes is a whole message from a fixed English, Hinglish and Hindi list. It runs the offered changes in one transaction, all or none, without calling the model.
+- A stated budget caps the cart total (P35). It is checked when a change runs, is offered or is accepted, and passed to `preview_order` whether or not the model passes it. A number without ₹ or "Rs" must be at least 100 (50 after "budget"). Lowering a cart is always allowed.
+- From the browser only text is read: the new message and the last 20 before it. Tool results and system messages it sends are ignored.
+- Limits: 1,000 characters a message, 500 KB a request, 6 model steps, 800 output tokens a step, 45 s.
+
+The guard reads words, not meaning, and leans to asking: an unusual phrasing costs the user one extra yes.
+
+### Web app (P33, not built yet)
+
+| Route | What it holds |
+|---|---|
+| `/` | Genie chat, live cart, order preview with a Confirm button |
+| `/login` | Sign up and log in |
+| `/profile` | Address, diet, allergens, budget, city, MCP token create and revoke, log out |
+| `/restaurants` | Search and filters |
+| `/restaurants/[id]` | Menu with blocked dishes collapsed and explained, cart, preview, place |
+| `/orders` | History, status, cancel |
+
+- Safety Strip, filled from the profile: "Veg · Avoiding peanut · Bengaluru · Nothing is ordered until you confirm".
+- Live sync: refetch after each Genie tool call, and every 5 s while the tab is visible.
 
 ### P8: not locked until verified
 
@@ -288,9 +324,6 @@ Ask when the step starts. Do not invent.
 
 | Step | Item |
 |---|---|
-| 4 | The Zero-Action Genie guard rule |
-| 5 | The 6 routes |
-| 5 | Safety Strip text |
 | 6 | The 6 test buckets |
 | 6 | What "HCS" stands for |
 | All | Submission deadline (not stated in the materials seen) |

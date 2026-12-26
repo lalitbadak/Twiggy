@@ -1,0 +1,390 @@
+// The Zero-Action guard (P30). The model may ask for any change; this decides whether the user
+// did. If they did, it runs. If not, it is held until their next "yes". place_order is never
+// offered to the model at all: only the server calls it, after that yes.
+import { eq } from "drizzle-orm";
+import { getCart, type CartView } from "../commerce/cart";
+import { listOrders, type OrderView, type PreviewData } from "../commerce/orders";
+import type { CommerceContext } from "../commerce/types";
+import { dishes } from "../db/schema";
+import { TOOLS, type Tool } from "../tools/definitions";
+import { internalError, runTool, type ToolError, type ToolOutcome } from "../tools/run";
+import { describeError } from "../api/respond";
+import {
+  clausesAsking,
+  namesDish,
+  namesNothing,
+  saysName,
+  saysQuantity,
+  words,
+  type KnownDish,
+} from "./intent";
+import type { Call, Memory, ShownDish } from "./state";
+
+/** The tools that change what the user has. */
+export const CHANGING = new Set([
+  "add_to_cart",
+  "update_cart_item",
+  "remove_from_cart",
+  "clear_cart",
+  "cancel_order",
+  "place_order",
+]);
+
+export const MODEL_TOOLS = TOOLS.filter((tool) => tool.name !== "place_order");
+
+const toolNamed = (name: string) => TOOLS.find((tool) => tool.name === name)!;
+
+type Input = Record<string, unknown>;
+
+/** Thrown to undo a transaction. */
+class Rollback extends Error {}
+
+/**
+ * Runs one call. A change that raises the cart above the stated budget is reported as refused,
+ * so the caller's transaction has to undo it (P35).
+ */
+async function runCapped(
+  ctx: CommerceContext,
+  call: Call,
+  requestId: string,
+  budget: number | null,
+): Promise<ToolOutcome> {
+  const tool = toolNamed(call.tool);
+  const raises = call.tool === "add_to_cart" || call.tool === "update_cart_item";
+  if (budget === null || !raises) return runTool(tool, ctx, call.input, requestId);
+
+  const before = await getCart(ctx);
+  const outcome = await runTool(tool, ctx, call.input, requestId);
+  if (!outcome.ok) return outcome;
+  const { total, items } = outcome.data as unknown as CartView;
+  // Lowering a cart that is already over is always allowed.
+  if (total <= budget || (before.ok && total <= before.data.total)) return outcome;
+  const name = items.find((item) => item.dish_id === call.input.dish_id)?.name;
+  const failure: ToolError = {
+    error: `${name} was not added: the cart would be ₹${total}, over your ₹${budget} budget.`,
+    code: "OVER_BUDGET",
+    details: { total, budget },
+  };
+  return { ok: false, failure };
+}
+
+/** Runs the calls in one transaction. It commits only if asked to and every one succeeds. */
+async function inTransaction(
+  ctx: CommerceContext,
+  calls: Call[],
+  requestId: string,
+  budget: number | null,
+  commit: boolean,
+) {
+  const results: { call: Call; outcome: ToolOutcome }[] = [];
+  try {
+    await ctx.db.transaction(async (tx) => {
+      for (const call of calls) {
+        const outcome = await runCapped({ ...ctx, db: tx }, call, requestId, budget);
+        results.push({ call, outcome });
+        if (!outcome.ok) throw new Rollback();
+      }
+      if (!commit) throw new Rollback();
+    });
+  } catch (error) {
+    if (!(error instanceof Rollback)) throw error;
+  }
+  return results;
+}
+
+/** What a "yes" runs: the offered calls, all of them or none. */
+export const applyCalls = (
+  ctx: CommerceContext,
+  calls: Call[],
+  requestId: string,
+  budget: number | null,
+) => inTransaction(ctx, calls, requestId, budget, true);
+
+/** The words for a held call, from the cart or order as it would then be. */
+function offerFor(call: Call, after: object, before: CartView["items"]): string {
+  const { dish_id, quantity = 1, accept_unchecked_allergens } = call.input;
+  const cart = after as CartView;
+  const line = cart.items?.find((item) => item.dish_id === dish_id);
+  const old = before.find((item) => item.dish_id === dish_id);
+  const name = line?.name ?? old?.name ?? String(dish_id);
+  const warning = accept_unchecked_allergens
+    ? ` (there is no allergen data on ${cart.unchecked_allergens.join(", ")})`
+    : "";
+  switch (call.tool) {
+    case "add_to_cart":
+      return (
+        `add ${quantity} × ${name} (₹${line?.unit_price} each) ` +
+        `from ${cart.restaurant?.name}${warning}`
+      );
+    case "update_cart_item":
+      return quantity === 0 ? `remove ${name}` : `change ${name} to ${quantity}${warning}`;
+    case "remove_from_cart":
+      return `remove ${name}`;
+    case "clear_cart":
+      return `empty the cart (${before.length} ${before.length === 1 ? "item" : "items"})`;
+    default: {
+      const order = after as OrderView;
+      return `cancel the ₹${order.total} order from ${order.restaurant.name}`;
+    }
+  }
+}
+
+/** What happened, in the app's words, after a "yes". */
+export function doneText(results: { call: Call; outcome: ToolOutcome }[]): string {
+  let total: number | undefined;
+  const sentences = results.map(({ call, outcome }) => {
+    if (!outcome.ok) return "";
+    const cart = outcome.data as unknown as CartView;
+    const order = outcome.data as unknown as OrderView;
+    if (call.tool === "place_order") {
+      return (
+        `Order placed: ₹${order.total} from ${order.restaurant.name}, about ` +
+        `${order.eta_minutes} minutes away. Order id ${order.order_id}.`
+      );
+    }
+    if (call.tool === "cancel_order") {
+      return `Cancelled the ₹${order.total} order from ${order.restaurant.name}.`;
+    }
+    total = cart.total;
+    const { dish_id, quantity = 1 } = call.input;
+    const line = cart.items.find((item) => item.dish_id === dish_id);
+    if (call.tool === "clear_cart") return "Emptied the cart.";
+    if (call.tool === "add_to_cart") return `Added ${quantity} × ${line?.name}.`;
+    return line ? `${line.name} is now ${quantity}.` : "Removed it.";
+  });
+  const cleared = results.some(({ call }) => call.tool === "clear_cart");
+  if (total) sentences.push(`The cart total is ₹${total}.`);
+  else if (total === 0 && !cleared) sentences.push("The cart is now empty.");
+  if (results.some(({ call }) => call.tool === "add_to_cart")) {
+    sentences.push('Say "checkout" to see the order preview.');
+  }
+  return sentences.join(" ");
+}
+
+function previewQuestion(preview: PreviewData): string {
+  const items = preview.items.map((item) => `${item.quantity} × ${item.name}`).join(", ");
+  const to = preview.delivery_address ?? "your city's default delivery point";
+  // The engine's large-order warning is written for MCP clients, so it is replaced here.
+  const notes = preview.warnings.filter((warning) => !warning.includes("confirm_large_order"));
+  if (preview.requires_large_order_confirmation) {
+    notes.unshift("It is above ₹2,000, so I will ask you twice.");
+  }
+  return [
+    `Place this order from ${preview.restaurant.name}: ${items}, ₹${preview.total}, about ` +
+      `${preview.eta_minutes} minutes, to ${to}?`,
+    ...notes,
+    "Reply yes.",
+  ].join(" ");
+}
+
+/** The dishes in any tool result, whichever shape it has. */
+function dishesIn(data: object): ShownDish[] {
+  type Row = { dish_id: string; name: string; price?: number; unit_price?: number };
+  const { restaurants = [], items = [] } = data as {
+    restaurants?: { dishes: Row[] }[];
+    items?: Row[];
+  };
+  return [...restaurants.flatMap((restaurant) => restaurant.dishes), ...items].map((row) => ({
+    dish_id: row.dish_id,
+    name: row.name,
+    price: row.price ?? row.unit_price ?? 0,
+  }));
+}
+
+/** One message's worth of tool calls. */
+export function createTurn(options: {
+  ctx: CommerceContext;
+  requestId: string;
+  message: string;
+  shown: ShownDish[];
+  /** The budget the user stated in this chat, if any. */
+  budget: number | null;
+}) {
+  const { ctx, requestId, message, shown, budget } = options;
+  const held: (Call & { offer: string })[] = [];
+  const seen = new Map<string, ShownDish>();
+  const overBudget = new Set<string>();
+  let preview: PreviewData | null = null;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  async function cartLines() {
+    const cart = await getCart(ctx);
+    return cart.ok ? cart.data.items : [];
+  }
+
+  async function dishNamed(id: string): Promise<KnownDish | null> {
+    const [row] = await ctx.db
+      .select({ dish_id: dishes.id, name: dishes.name })
+      .from(dishes)
+      .where(eq(dishes.id, id));
+    return row ?? null;
+  }
+
+  /** Every dish name in the catalog, so a name inside a longer one isn't taken for it. */
+  async function allNames() {
+    const rows = await ctx.db.selectDistinct({ name: dishes.name }).from(dishes);
+    return rows.map((row) => row.name);
+  }
+
+  /** Whether the user's own message asked for exactly this change. */
+  async function saidByUser(name: string, input: Input): Promise<boolean> {
+    // Going ahead without allergen data is always asked about, never assumed.
+    if (input.accept_unchecked_allergens) return false;
+    if (name === "clear_cart") return clausesAsking(message, "clear").length > 0;
+    if (name === "cancel_order") {
+      // "Can you cancel an order?" is about the app, not about this user's order.
+      const asked = clausesAsking(message, "cancel").some(
+        (clause) =>
+          namesNothing(clause) ||
+          (clause.includes("order") && !/\b(?:a|an|any) order\b/.test(clause.join(" "))),
+      );
+      if (!asked) return false;
+      if (message.includes(String(input.order_id))) return true;
+      const found = await listOrders(ctx, { limit: 10 });
+      const latest = found.ok ? found.data.orders.find((order) => order.can_cancel) : undefined;
+      return latest?.order_id === input.order_id;
+    }
+
+    const lines = await cartLines();
+    const dishId = String(input.dish_id);
+    const quantity = (input.quantity as number | undefined) ?? 1;
+    if (name === "add_to_cart") {
+      const dish = await dishNamed(dishId);
+      if (!dish) return false;
+      const known = new Map([...shown, ...lines].map((known) => [known.dish_id, known]));
+      const menu = await allNames();
+      return (
+        clausesAsking(message, "add").some((clause) =>
+          namesDish(clause, dish, [...known.values()], menu),
+        ) &&
+        (quantity === 1 || saysQuantity(message, quantity, dish.name))
+      );
+    }
+
+    const line = lines.find((item) => item.dish_id === dishId);
+    if (!line) return false;
+    if (name === "remove_from_cart" || quantity === 0) {
+      return clausesAsking(message, "remove").some((clause) => namesDish(clause, line, lines));
+    }
+    const pointed = clausesAsking(message, "update").some(
+      (clause) => namesDish(clause, line, lines) || (lines.length === 1 && namesNothing(clause)),
+    );
+    const text = words(message).join(" ");
+    const oneMore = /\b(?:one more|another|ek aur)\b/.test(text) && quantity === line.quantity + 1;
+    const oneLess = /\bone less\b/.test(text) && quantity === line.quantity - 1;
+    return pointed && (oneMore || oneLess || saysQuantity(message, quantity, line.name));
+  }
+
+  /** Tries the change and undoes it, so only a change that would go through is offered. */
+  async function rehearse(call: Call): Promise<ToolOutcome> {
+    const results = await inTransaction(ctx, [...held, call], requestId, budget, false);
+    return results.at(-1)!.outcome;
+  }
+
+  /** A refusal for the stated budget is also told to the user in the app's own words. */
+  function refused(failure: ToolError): ToolError {
+    if (budget !== null && failure.code === "OVER_BUDGET") overBudget.add(failure.error);
+    return failure;
+  }
+
+  async function hold(call: Call): Promise<object> {
+    const before = await cartLines();
+    let offered = call;
+    let outcome = await rehearse(offered);
+    if (!outcome.ok && outcome.failure.code === "UNCHECKED_ALLERGENS" && call.input.dish_id) {
+      offered = { ...call, input: { ...call.input, accept_unchecked_allergens: true } };
+      outcome = await rehearse(offered);
+    }
+    if (!outcome.ok) return refused(outcome.failure);
+    const offer = offerFor(offered, outcome.data, before);
+    if (!held.some((other) => other.offer === offer)) held.push({ ...offered, offer });
+    return {
+      held: true,
+      message: `Not done. The app is asking the user to confirm: ${offer}. Don't call it again.`,
+    };
+  }
+
+  async function handle(tool: Tool, input: Input): Promise<object> {
+    if (tool.name === "preview_order" && held.length > 0) {
+      return { error: "The user has to confirm the change first.", code: "CONFIRM_FIRST" };
+    }
+    const changing = CHANGING.has(tool.name);
+    // Once something is held, later changes wait with it, so they happen in order or not at all.
+    const direct = !changing || (held.length === 0 && (await saidByUser(tool.name, input)));
+    if (!direct) return hold({ tool: tool.name, input });
+
+    let outcome: ToolOutcome;
+    if (changing) {
+      const call = { tool: tool.name, input };
+      [{ outcome }] = await inTransaction(ctx, [call], requestId, budget, true);
+    } else if (tool.name === "preview_order" && budget !== null) {
+      // The stated budget is passed whether or not the model did, and never a looser one.
+      const cap = Math.min((input.budget as number | undefined) ?? budget, budget);
+      outcome = await runTool(tool, ctx, { ...input, budget: cap }, requestId);
+    } else {
+      outcome = await runTool(tool, ctx, input, requestId);
+    }
+    if (!outcome.ok) {
+      const unchecked = outcome.failure.code === "UNCHECKED_ALLERGENS";
+      return unchecked && changing
+        ? hold({ tool: tool.name, input })
+        : refused(outcome.failure);
+    }
+    for (const dish of dishesIn(outcome.data)) seen.set(dish.dish_id, dish);
+    if (tool.name === "preview_order") preview = outcome.data as unknown as PreviewData;
+    return outcome.data;
+  }
+
+  return {
+    /** Never throws. Calls run one at a time, in the order the model made them. */
+    call(tool: Tool, input: object): Promise<object> {
+      const result = queue.then(() =>
+        handle(tool, input as Input).catch((error) => {
+          console.error(`[${requestId}] ${tool.name} ${describeError(error)}`);
+          return internalError(requestId);
+        }),
+      );
+      queue = result;
+      return result;
+    },
+
+    /** Whether the model should stop here: there is a question for the user. */
+    get finished() {
+      const waiting = held.some(
+        (call) => call.tool !== "remove_from_cart" && call.tool !== "clear_cart",
+      );
+      return waiting || preview !== null;
+    },
+
+    /** What to remember: the offer a "yes" would accept, and the dishes the reply named. */
+    memory(reply: string): Memory {
+      const said = words(reply);
+      const named = [...seen.values()].filter((dish) => saysName(said, dish.name)).slice(0, 10);
+      if (held.length > 0) {
+        const calls = held.map(({ tool, input }) => ({ tool, input }));
+        return { pending: { kind: "calls", calls }, shown: named };
+      }
+      if (!preview) return { pending: null, shown: named };
+      const { confirmation_id, total } = preview;
+      return {
+        pending: { kind: "order", confirmation_id, total, asked_twice: false },
+        shown: named,
+      };
+    },
+
+    /** The question the app puts to the user, written from the calls themselves. */
+    question(): string | null {
+      if (held.length > 0) {
+        const offers = held.map((call) => call.offer).join(", then ");
+        return `${offers[0].toUpperCase()}${offers.slice(1)}? Reply yes.`;
+      }
+      return preview && previewQuestion(preview);
+    },
+
+    /** What the budget stopped, and how to lift it. */
+    notice(): string | null {
+      if (overBudget.size === 0) return null;
+      return `${[...overBudget].join(" ")} Say a new budget, or "no budget", to change it.`;
+    },
+  };
+}

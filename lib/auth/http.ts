@@ -8,6 +8,8 @@ export type ErrorCode =
   | "INVALID_CREDENTIALS"
   | "EMAIL_TAKEN"
   | "RATE_LIMITED"
+  | "GENIE_UNAVAILABLE"
+  | "CONFIRM_FIRST"
   | "INTERNAL";
 
 /** Every API response is private, so none may be cached. */

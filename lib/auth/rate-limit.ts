@@ -11,6 +11,8 @@ export const LIMITS = {
   signup: { route: "signup", limit: 10, windowMs: 60 * MINUTE },
   login: { route: "login", limit: 10, windowMs: 15 * MINUTE },
   loginByIp: { route: "login-ip", limit: 50, windowMs: 15 * MINUTE },
+  /** Per user, not per IP: every message costs a model call (P32). */
+  genie: { route: "genie", limit: 30, windowMs: 10 * MINUTE },
 } as const;
 
 type Limit = (typeof LIMITS)[keyof typeof LIMITS];

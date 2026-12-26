@@ -1,0 +1,1 @@
+ALTER TABLE "genie_state" ADD COLUMN "budgets" jsonb DEFAULT '[]'::jsonb NOT NULL;

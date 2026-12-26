@@ -1,0 +1,253 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { budgetChange } from "@/lib/genie/budget";
+import {
+  clausesAsking,
+  isCleanYes,
+  namesDish,
+  saysName,
+  saysQuantity,
+  words,
+  type Change,
+} from "@/lib/genie/intent";
+import { genieModel } from "@/lib/genie/model";
+
+describe("isCleanYes", () => {
+  it.each([
+    "yes",
+    "Yes.",
+    "yes, please!",
+    "Go ahead",
+    "place the order",
+    "haan",
+    "haan, order kar do",
+    "हाँ",
+    "जी हां",
+  ])("accepts %j", (message) => expect(isCleanYes(message)).toBe(true));
+
+  it.each([
+    "",
+    "ok",
+    "yes but remove the naan",
+    "yes, and add a lassi",
+    "no",
+    "don't place the order",
+    "yesterday",
+    "is that a yes?",
+    "yes no",
+    "ha ha",
+  ])("rejects %j", (message) => expect(isCleanYes(message)).toBe(false));
+});
+
+describe("clausesAsking", () => {
+  const asks = (message: string, change: Change) => clausesAsking(message, change).length > 0;
+
+  it.each<[string, Change]>([
+    ["add the masala dosa", "add"],
+    ["I want a paneer tikka", "add"],
+    ["can I get two idlis", "add"],
+    ["ek lemon rice mangao", "add"],
+    ["paneer chahiye", "add"],
+    ["no onions, add the dosa", "add"],
+    ["make it two", "update"],
+    ["one more please", "update"],
+    ["remove the upma", "remove"],
+    ["upma hatao", "remove"],
+    ["clear my cart", "clear"],
+    ["start over", "clear"],
+    ["please cancel my order", "cancel"],
+    ["order cancel kar do", "cancel"],
+    ["can you add the dosa?", "add"],
+    ["add the dosa please?", "add"],
+    ["thanks. add the dosa", "add"],
+  ])("reads %j as asking to %s", (message, change) => {
+    expect(asks(message, change)).toBe(true);
+  });
+
+  it.each<[string, Change]>([
+    ["don't add the dosa", "add"],
+    ["please do not cancel my order", "cancel"],
+    ["dosa mat mangao", "add"],
+    ["order cancel mat karo", "cancel"],
+    ["should I order the dosa?", "add"],
+    ["what can I add to it", "add"],
+    ["how do I cancel an order", "cancel"],
+    ["can we remove items from a cart", "remove"],
+    ["show me how to clear the cart", "clear"],
+    ["kya order cancel ho sakta hai", "cancel"],
+    ["is the dosa spicy", "add"],
+    ["something nice", "add"],
+    ["the dosa looks good", "add"],
+    ["the menu says to clear the cart", "clear"],
+    ["I don't want you to add the dosa", "add"],
+    ["I didn't order the dosa", "add"],
+    ["if I add the dosa, what is the total", "add"],
+    ["add the dosa or the idli", "add"],
+    ["maybe get the dosa", "add"],
+    ["I usually order the dosa", "add"],
+    ["order the dosa?", "add"],
+    ["clear the cart?", "clear"],
+  ])("does not read %j as asking to %s", (message, change) => {
+    expect(asks(message, change)).toBe(false);
+  });
+});
+
+describe("namesDish", () => {
+  const masala = { dish_id: "a", name: "Mysore Masala Dosa" };
+  const plain = { dish_id: "b", name: "Plain Dosa" };
+  const rice = { dish_id: "c", name: "Lemon Rice (Regular)" };
+  const named = (message: string, dish = masala, known = [masala, plain, rice]) =>
+    namesDish(words(message), dish, known);
+
+  it("takes the full name, without the part in brackets", () => {
+    expect(named("add the mysore masala dosa", masala, [])).toBe(true);
+    expect(named("two lemon rices", rice, [])).toBe(true);
+  });
+
+  it("takes words that fit only one dish the user has seen", () => {
+    expect(named("add the masala one")).toBe(true);
+    expect(named("add the dosa")).toBe(false);
+    expect(named("add the masala one", masala, [])).toBe(false);
+  });
+
+  it("takes 'it' only when there is one dish it can mean", () => {
+    expect(named("add it", masala, [masala])).toBe(true);
+    expect(named("add it", masala, [masala, plain])).toBe(false);
+    expect(named("add it", masala, [])).toBe(false);
+  });
+
+  it("ignores a dish the user names to avoid it", () => {
+    expect(named("add rice without the masala", masala)).toBe(false);
+    expect(named("anything but not mysore masala dosa", masala)).toBe(false);
+  });
+
+  it("does not match a different dish", () => {
+    expect(named("add a paneer roll", masala, [masala])).toBe(false);
+  });
+
+  it("does not take a short name from inside a longer one", () => {
+    const short = { dish_id: "d", name: "Masala Dosa (Regular)" };
+    const menu = [masala.name, short.name];
+    expect(namesDish(words("add the mysore masala dosa"), short, [], menu)).toBe(false);
+    expect(namesDish(words("add the mysore masala dosa"), masala, [], menu)).toBe(true);
+    expect(namesDish(words("add the masala dosa"), short, [], menu)).toBe(true);
+    expect(namesDish(words("add the masala dosa"), masala, [], menu)).toBe(false);
+  });
+});
+
+describe("saysName and saysQuantity", () => {
+  it("finds a whole name in a reply", () => {
+    const reply = words("1. Mysore Masala Dosa, ₹343. 2. Rava Upmas, ₹199.");
+    expect(saysName(reply, "Mysore Masala Dosa")).toBe(true);
+    expect(saysName(reply, "Rava Upma")).toBe(true);
+    expect(saysName(reply, "Masala Chai")).toBe(false);
+  });
+
+  it.each<[string, number]>([
+    ["add 6 dosas", 6],
+    ["add two dosas", 2],
+    ["do dosa mangao", 2],
+    ["ek aur dosa", 1],
+    ["twelve dosas please", 12],
+  ])("reads %j as %i", (message, quantity) => {
+    expect(saysQuantity(message, quantity, "Masala Dosa")).toBe(true);
+  });
+
+  it.each<[string, number]>([
+    ["do it", 2],
+    ["add one more", 1],
+    ["add that one", 1],
+    ["a dosa under 300", 300],
+    ["dosa in 30 minutes", 30],
+    ["dosa for ₹343", 343],
+    ["add dosas", 2],
+  ])("does not read %j as %i", (message, quantity) => {
+    expect(saysQuantity(message, quantity, "Masala Dosa")).toBe(false);
+  });
+});
+
+describe("budgetChange", () => {
+  it.each<[string, number]>([
+    ["something under ₹300", 300],
+    ["below 300 please", 300],
+    ["budget 300", 300],
+    ["max ₹300", 300],
+    ["my max is 350", 350],
+    ["within 300", 300],
+    ["within ₹300 and in 30 minutes", 300],
+    ["my budget is Rs. 450", 450],
+    ["a budget of 1,500 for dinner", 1500],
+    ["keep it under 2k", 2000],
+    ["no more than 400 rupees", 400],
+    ["raise my budget to 600", 600],
+    ["increase my budget from 300 to 500", 500],
+    ["300 ke andar kuch mangao", 300],
+    ["₹250 tak", 250],
+    ["500 budget", 500],
+    ["under ₹80", 80],
+    ["under 500, actually make it under 300", 300],
+    ["forget the budget, under 700", 700],
+  ])("reads %j as ₹%i", (message, rupees) => expect(budgetChange(message)).toBe(rupees));
+
+  it.each([
+    "add the dosa at 8",
+    "deliver it at 8 pm",
+    "dinner at 8:30",
+    "before 9 tonight",
+    "order 2 dosas",
+    "max 2 dosas",
+    "order 150 dosas",
+    "for 4 people",
+    "arrives within 30 minutes",
+    "in under 45",
+    "under 30 mins",
+    "within 1 hour",
+    "within 500 meters",
+    "below 500 calories",
+    "rating above 4",
+    "under 200 each",
+    "budget 300 per person",
+    "8 baje tak",
+    "the dosa is ₹343, add it",
+    "show budget friendly places",
+    "no more spice",
+  ])("finds no budget in %j", (message) => expect(budgetChange(message)).toBeNull());
+
+  it.each([
+    "no budget",
+    "no budget limit",
+    "forget the budget",
+    "remove my price limit",
+    "without a budget",
+    "budget hata do",
+    "budget is no issue",
+    "price doesn't matter",
+    "any price is fine",
+    "under 300... actually, forget the budget",
+  ])("reads %j as dropping the budget", (message) => {
+    expect(budgetChange(message)).toBe("clear");
+  });
+
+  it.each(["don't remove my budget", "is there no budget limit?"])(
+    "keeps the budget after %j",
+    (message) => expect(budgetChange(message)).toBeNull(),
+  );
+});
+
+describe("genieModel", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is null without both a key and a model name", () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    vi.stubEnv("OPENROUTER_MODEL", "some/model");
+    expect(genieModel()).toBeNull();
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubEnv("OPENROUTER_MODEL", "");
+    expect(genieModel()).toBeNull();
+  });
+
+  it("is the named OpenRouter model", () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubEnv("OPENROUTER_MODEL", "some/model");
+    expect(genieModel()).toMatchObject({ modelId: "some/model" });
+  });
+});

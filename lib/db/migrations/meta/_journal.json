@@ -8,6 +8,20 @@
       "when": 1798293125212,
       "tag": "0000_little_paladin",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798304518966,
+      "tag": "0001_chemical_lila_cheney",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798306000529,
+      "tag": "0002_sharp_mongu",
+      "breakpoints": true
     }
   ]
 }
