@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-26: Neon verification and pool error handling
+
+- Ran the migration (10 tables) and the seed against Neon (Postgres 18.7): 120 restaurants and 3,000 dishes, every field matching `data/`. A second seed run left counts and contents identical.
+- Ran the built app against Neon with a temporary eval-token user: search, menu, add, preview, place (201), replay (409 `CONFIRMATION_USED`), track, cancel. No restaurant description in any of 37 responses.
+- Row locking on real Postgres: 3 rounds of 5 concurrent `place_order` calls with one confirmation each made one order. Two confirmations for one cart, placed together, made one order (409 `CART_CHANGED`).
+- Two earlier runs stopped on network drops (a connection reset, a failed DNS lookup). Their test rows were deleted, and all user tables were left empty.
+- A database round trip took about 290 ms from the development machine. Writes took 3 to 5 s and the slowest concurrent call 8.4 s, against a 10 s query timeout. A same-region deployment has not been measured.
+- A dropped idle connection now logs only its message, without the password, host, user or database (`lib/db/index.ts`, `tests/db-pool.test.ts`).
+- `typecheck`, `lint`, `test` (217 passed) and `build` all passed.
+- Committed, not pushed.
+
 ## 2026-12-26: Step 3b
 
 - Added the REST layer: `lib/api/respond.ts`, `lib/api/commerce.ts` and 9 route files for restaurants, menus, cart and orders, with `listOrders` in the engine.
