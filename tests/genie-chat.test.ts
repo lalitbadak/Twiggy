@@ -5,10 +5,11 @@ import { MockLanguageModelV4 } from "ai/test";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as genieRoute from "@/app/api/genie/route";
+import * as profileRoute from "@/app/api/profile/route";
 import intents from "@/data/intents.json";
 import { SESSION_COOKIE } from "@/lib/auth/request";
 import { issueToken } from "@/lib/auth/tokens";
-import { addItem, getCart, removeItem } from "@/lib/commerce/cart";
+import { addItem, clearCart, getCart, removeItem } from "@/lib/commerce/cart";
 import { canonicalCity } from "@/lib/commerce/cities";
 import { listOrders, placeOrder, previewOrder } from "@/lib/commerce/orders";
 import { buildRules, dishBlocks } from "@/lib/commerce/safety";
@@ -64,6 +65,8 @@ type ToolCall = [name: string, input: object];
 interface Step {
   text?: string;
   calls?: ToolCall[];
+  /** Runs before the model answers: what the user does in the app meanwhile. */
+  before?: () => unknown;
 }
 
 const usage = {
@@ -76,7 +79,8 @@ function scripted(...steps: Step[]) {
   const queue = [...steps];
   return new MockLanguageModelV4({
     doStream: async () => {
-      const { text, calls = [] } = queue.shift() ?? { text: "Done." };
+      const { text, calls = [], before } = queue.shift() ?? { text: "Done." };
+      await before?.();
       const chunks: Part[] = [{ type: "stream-start", warnings: [] }];
       if (text) {
         chunks.push(
@@ -139,12 +143,13 @@ async function holdings(who: Person) {
 
 const textMessage = (role: string, text: string) => ({ role, parts: [{ type: "text", text }] });
 
-function post(body: unknown, headers: Record<string, string>) {
+function post(body: unknown, headers: Record<string, string>, signal?: AbortSignal) {
   return genieRoute.POST(
     new Request("http://localhost/api/genie", {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: typeof body === "string" ? body : JSON.stringify(body),
+      signal,
     }),
   );
 }
@@ -153,16 +158,19 @@ interface Sent {
   model?: MockLanguageModelV4;
   chat?: string;
   history?: [role: string, text: string][];
+  interrupted?: boolean;
+  signal?: AbortSignal;
 }
 
 /** Sends one message and reads the whole stream. */
 async function send(who: Person, message: string, options: Sent = {}) {
-  const { model = scripted(), chat = "chat-1", history = [] } = options;
+  const { model = scripted(), chat = "chat-1", history = [], interrupted, signal } = options;
   store.model = model;
   const past = history.map(([role, text]) => textMessage(role, text));
   const response = await post(
-    { id: chat, messages: [...past, textMessage("user", message)] },
+    { id: chat, messages: [...past, textMessage("user", message)], interrupted },
     { cookie: who.cookie },
+    signal,
   );
   const raw = await response.text();
   const chunks = raw
@@ -353,7 +361,7 @@ describe("a stated budget", () => {
     expect(reply.outputs[0].code).toBe("OVER_BUDGET");
     expect(reply.text).toContain(
       "Mysore Masala Dosa was not added: the cart would be ₹343, over your ₹300 budget. " +
-        'Say a new budget, or "no budget", to change it.',
+        'To change it, say "budget" with the new amount, or "no budget".',
     );
   });
 
@@ -406,13 +414,14 @@ describe("a stated budget", () => {
   it("checks an offer again when it is accepted", async () => {
     const who = await signIn();
     await send(who, "something under ₹300", { model: add(IDLI) });
-    await put(who, DOSA);
+    await db.update(dishes).set({ price: 340 }).where(eq(dishes.id, IDLI));
     const reply = await send(who, "yes");
+    await db.update(dishes).set({ price: 286 }).where(eq(dishes.id, IDLI));
     expect(reply.text).toBe(
-      "Nothing was changed. Idli Sambar was not added: the cart would be ₹629, " +
+      "Nothing was changed. Idli Sambar was not added: the cart would be ₹340, " +
         "over your ₹300 budget.",
     );
-    expect(await cartOf(who)).toEqual([`${DOSA} x1`]);
+    expect(await cartOf(who)).toEqual([]);
   });
 
   it("caps the preview, whatever the model passes", async () => {
@@ -849,5 +858,333 @@ describe("the route", () => {
     expect(reply.outputs[0].code).toBe("INTERNAL");
     expect(reply.raw).not.toContain("carts");
     log.mockRestore();
+  });
+});
+
+/** A Hyderabad nonveg dish at ₹286, so 12 of them are above ₹2,000. */
+const BIRYANI = "D0086";
+
+const previewOf = (who: Person, chat?: string) =>
+  send(who, "checkout", { model: calling(["preview_order", {}]), chat });
+
+const promptOf = (reply: Awaited<ReturnType<typeof send>>) =>
+  JSON.stringify(reply.model.doStreamCalls[0].prompt);
+
+const stateOf = async (who: Person) => {
+  const [row] = await db.select().from(genieState).where(eq(genieState.userId, who.id));
+  return row;
+};
+
+/** What the profile page sends. */
+async function saveProfile(who: Person, changes: object) {
+  const body = {
+    diet: "veg",
+    allergens: ["peanut"],
+    budget: 500,
+    city: "Bengaluru",
+    address: "12 MG Road",
+    ...changes,
+  };
+  const response = await profileRoute.PUT(
+    new Request("http://localhost/api/profile", {
+      method: "PUT",
+      headers: { "content-type": "application/json", cookie: who.cookie },
+      body: JSON.stringify(body),
+    }),
+  );
+  expect(response.status).toBe(200);
+}
+
+describe("the app and Genie share one state", () => {
+  it("tells the model what the cart and orders are now, on every turn", async () => {
+    const who = await signIn();
+    const placed = await order(who, IDLI);
+    await put(who, DOSA, 2);
+    const full = promptOf(await send(who, "hi"));
+    expect(full).toContain("Live state");
+    expect(full).toContain(placed.order_id);
+    expect(full).toContain('\\"quantity\\":2');
+
+    unwrap(await clearCart(engine(who)));
+    expect(promptOf(await send(who, "and now?"))).toContain('\\"cart\\":\\"empty\\"');
+  });
+
+  it("tells the model when the profile stops allowing what is in the cart", async () => {
+    const who = await signIn({ diet: "nonveg", allergens: [] });
+    await put(who, CHICKEN);
+    await saveProfile(who, { allergens: [] });
+    const reply = await previewOf(who);
+    expect(promptOf(reply)).toContain('\\"blocked\\"');
+    expect(promptOf(reply)).toContain("diet veg");
+    expect(reply.outputs[0].code).toBe("DIET_CONFLICT");
+  });
+
+  it.each<[string, (who: Person) => Promise<unknown>, string]>([
+    ["a dish is added", (who) => put(who, IDLI), "changed after that preview"],
+    ["the cart is emptied", (who) => clearCart(engine(who)), "Your cart is empty now"],
+    ["the allergens change", (who) => saveProfile(who, { allergens: ["dairy"] }), "changed after"],
+    ["the address changes", (who) => saveProfile(who, { address: "9 Elsewhere" }), "changed after"],
+  ])("does not place a preview after %s in the app", async (_, change, said) => {
+    const who = await signIn({ address: "12 MG Road" });
+    await put(who, DOSA);
+    await previewOf(who);
+    await change(who);
+    const reply = await send(who, "yes");
+    expect(reply.text).toContain(said);
+    expect(reply.model.doStreamCalls).toHaveLength(0);
+    expect((await holdings(who)).orders).toEqual([]);
+  });
+
+  it("keeps a preview when a profile save changes nothing it depends on", async () => {
+    const who = await signIn({ address: "12 MG Road" });
+    await put(who, DOSA);
+    await previewOf(who);
+    await saveProfile(who, { budget: 900 });
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toHaveLength(1);
+  });
+
+  it("does not order again after Confirm was pressed in the app", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const shown = await previewOf(who);
+    const { confirmation_id } = shown.outputs[0];
+    unwrap(await placeOrder(engine(who), { confirmation_id }));
+    const reply = await send(who, "yes");
+    expect(reply.text).toBe(
+      "A ₹343 order from Chaat Hub 1 was already placed after that preview, so I did not " +
+        "place another one.",
+    );
+    expect((await holdings(who)).orders).toHaveLength(1);
+  });
+
+  it("asks nothing more of a second yes when the cart changed after the first", async () => {
+    const who = await signIn();
+    await put(who, DOSA, 6);
+    await previewOf(who);
+    await send(who, "yes");
+    await put(who, IDLI);
+    const reply = await send(who, "yes");
+    expect(reply.text).toContain("changed after that preview");
+    expect((await holdings(who)).orders).toEqual([]);
+  });
+
+  it("does not repeat a held change that was made in the app", async () => {
+    const who = await signIn();
+    await send(who, "hmm", { model: calling(["add_to_cart", { dish_id: IDLI }]) });
+    await put(who, IDLI);
+    const reply = await send(who, "yes");
+    expect(reply.text).toBe(
+      "Nothing was changed. Your cart or profile changed after I asked. " +
+        "Your cart now has 1 × Idli Sambar (₹286).",
+    );
+    expect((await holdings(who)).cart).toEqual([`${IDLI} x1`]);
+  });
+
+  it("does not run a held change when the cart moved while the reply streamed", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const model = scripted(
+      { calls: [["remove_from_cart", { dish_id: DOSA }]] },
+      { text: "Done.", before: () => put(who, DOSA) },
+    );
+    await send(who, "hmm", { model });
+    expect((await stateOf(who)).pending).not.toHaveProperty("stale");
+    const reply = await send(who, "yes");
+    expect(reply.text).toContain("Nothing was changed. Your cart or profile changed");
+    expect((await holdings(who)).cart).toEqual([`${DOSA} x2`]);
+  });
+
+  it("still cancels as offered after the cart changed", async () => {
+    const who = await signIn();
+    const placed = await order(who, DOSA);
+    await send(who, "hmm", { model: calling(["cancel_order", { order_id: placed.order_id }]) });
+    await put(who, IDLI);
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toEqual([`${placed.order_id} cancelled`]);
+  });
+});
+
+describe("a reply the user never saw in full", () => {
+  const holdRemove: Step = { calls: [["remove_from_cart", { dish_id: DOSA }]] };
+
+  it.each<[string, (stop: AbortController) => Step]>([
+    [
+      "the model failed",
+      () => ({
+        before: () => {
+          throw new Error("upstream");
+        },
+      }),
+    ],
+    ["the user pressed Stop", (stop) => ({ text: "Done.", before: () => stop.abort() })],
+  ])("leaves nothing for a yes to accept when %s", async (_, breaking) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const who = await signIn();
+    await put(who, DOSA);
+    const stop = new AbortController();
+    const model = scripted(holdRemove, breaking(stop));
+    const reply = await send(who, "hmm", { model, signal: stop.signal });
+    log.mockRestore();
+    expect(reply.text).not.toContain("Reply yes.");
+    expect((await stateOf(who)).pending).toBeNull();
+    await send(who, "yes");
+    expect((await holdings(who)).cart).toEqual([`${DOSA} x1`]);
+  });
+
+  it("is not answered by a yes when the browser says it was cut off", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    await previewOf(who);
+    const reply = await send(who, "yes", { interrupted: true });
+    expect(reply.text).toContain("cut off, so I did not act on that yes");
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toEqual([]);
+  });
+
+  it("ends a whole reply with a finish reason", async () => {
+    const who = await signIn();
+    expect((await send(who, "hi")).raw).toContain('"finishReason":"stop"');
+  });
+});
+
+describe("repeats and second thoughts", () => {
+  it("places one order for two yeses sent at once", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    await previewOf(who);
+    await Promise.all([send(who, "yes"), send(who, "yes")]);
+    expect((await holdings(who)).orders).toHaveLength(1);
+  });
+
+  it("asks before adding the same dish twice in one reply", async () => {
+    const who = await signIn();
+    const call: ToolCall = ["add_to_cart", { dish_id: DOSA }];
+    const reply = await send(who, "add the Mysore Masala Dosa", { model: calling(call, call) });
+    expect((await holdings(who)).cart).toEqual([`${DOSA} x1`]);
+    expect(reply.text).toContain("Add 1 × Mysore Masala Dosa");
+  });
+
+  it("asks before cancelling when 'cancel it' follows an unplaced preview", async () => {
+    const who = await signIn();
+    const real = await order(who, DOSA);
+    await put(who, IDLI);
+    await previewOf(who);
+    const model = calling(["cancel_order", { order_id: real.order_id }]);
+    const reply = await send(who, "cancel it", { model });
+    expect(reply.text).toContain("Cancel the ₹343 order from Chaat Hub 1?");
+    expect((await holdings(who)).orders).toEqual([real.order_id]);
+  });
+
+  it("cancels at once when the previewed order was placed in the app", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const { confirmation_id } = (await previewOf(who)).outputs[0];
+    const placed = unwrap(await placeOrder(engine(who), { confirmation_id }));
+    const model = calling(["cancel_order", { order_id: placed.order_id }]);
+    await send(who, "cancel my order", { model });
+    expect((await holdings(who)).orders).toEqual([`${placed.order_id} cancelled`]);
+  });
+
+  it("still asks about a bare 'cancel it' after the app changed the cart", async () => {
+    const who = await signIn();
+    const real = await order(who, DOSA);
+    await put(who, IDLI);
+    await previewOf(who);
+    await put(who, DOSA);
+    const model = calling(["cancel_order", { order_id: real.order_id }]);
+    await send(who, "cancel it", { model });
+    expect((await holdings(who)).orders).toEqual([real.order_id]);
+  });
+
+  it("adds and checks out in one message, and orders on yes", async () => {
+    const who = await signIn();
+    const model = scripted(
+      { calls: [["add_to_cart", { dish_id: IDLI }]] },
+      { calls: [["preview_order", {}]] },
+    );
+    const reply = await send(who, "add the idli sambar and checkout", { model });
+    expect(reply.text).toContain("1 × Idli Sambar, ₹286");
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toHaveLength(1);
+  });
+
+  it("withdraws a preview that a later change in the same reply outdated", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const model = calling(["preview_order", {}], ["add_to_cart", { dish_id: IDLI }]);
+    const reply = await send(who, "checkout and add an idli sambar", { model });
+    expect(reply.text).toContain("The cart changed after that preview");
+    expect(reply.text).not.toContain("Reply yes.");
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toEqual([]);
+  });
+
+  it("gives the model the restaurant of each dish it named", async () => {
+    const who = await signIn();
+    const model = scripted(
+      { calls: [["get_menu", { restaurant_id: "R001" }]] },
+      { text: "Try the Ghee Paniyaram." },
+    );
+    await send(who, "what is special here?", { model });
+    const next = await send(who, "tell me more", {
+      history: [["assistant", "Try the Ghee Paniyaram."]],
+    });
+    expect(promptOf(next)).toContain("₹343 at R001");
+  });
+});
+
+describe("a budget while another stands", () => {
+  const budgets = async (who: Person) => (await stateOf(who)).budgets;
+  const kept = [{ chat_id: "chat-1", rupees: 300 }];
+
+  it.each(["add something for 500", "a dish for 500", "something under 500"])(
+    "is not replaced by %j",
+    async (message) => {
+      const who = await signIn();
+      await send(who, "budget 300");
+      const model = calling(["add_to_cart", { dish_id: DOSA }]);
+      await send(who, message, { model });
+      expect(await budgets(who)).toEqual(kept);
+      expect((await holdings(who)).cart).toEqual([]);
+    },
+  );
+
+  it("is tightened for one message by a lower price, then restored", async () => {
+    const who = await signIn();
+    await send(who, "budget 700");
+    const model = calling(["add_to_cart", { dish_id: DOSA }]);
+    await send(who, "add the Mysore Masala Dosa under 300", { model });
+    expect((await holdings(who)).cart).toEqual([]);
+    expect(await budgets(who)).toEqual([{ chat_id: "chat-1", rupees: 700 }]);
+  });
+
+  it("is gone before this message's tools run, even if the model still passes it", async () => {
+    const who = await signIn({ diet: "nonveg", allergens: [], city: "Hyderabad" });
+    await send(who, "budget 500");
+    const model = scripted(
+      { calls: [["add_to_cart", { dish_id: BIRYANI, quantity: 12 }]] },
+      { calls: [["preview_order", { budget: 500 }]] },
+    );
+    const reply = await send(who, "No budget. Add 12 Mutton Biryanis and checkout", { model });
+    expect((await holdings(who)).cart).toEqual([`${BIRYANI} x12`]);
+    expect(reply.text).toContain("₹3432");
+    expect(reply.text).toContain("I will ask you twice");
+    expect(await budgets(who)).toEqual([]);
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toEqual([]);
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toHaveLength(1);
+  });
+
+  it("is not explained twice", async () => {
+    const who = await signIn();
+    const model = scripted(
+      { calls: [["add_to_cart", { dish_id: DOSA }]] },
+      { text: "I couldn't add it: that is over your budget." },
+    );
+    const reply = await send(who, "add the Mysore Masala Dosa under 300", { model });
+    expect(reply.text).not.toContain("was not added");
+    expect(reply.text).toContain('say "budget" with the new amount');
   });
 });

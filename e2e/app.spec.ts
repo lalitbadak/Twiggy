@@ -207,7 +207,7 @@ test("Genie's replies stream in, and its preview is confirmed by a click", async
       { type: "text-start", id: "t" },
       { type: "text-delta", id: "t", delta: reply },
       { type: "text-end", id: "t" },
-      { type: "finish" },
+      { type: "finish", finishReason: "stop" },
     );
     const events = chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("");
     await route.fulfill({
@@ -282,6 +282,234 @@ test("without a model the real route says Genie is not set up", async () => {
   await expect(page.getByRole("main").getByRole("alert")).toHaveText(
     "Genie is not set up on this server.",
   );
+});
+
+const check = "Your cart and orders here show what actually happened.";
+const unfinished = `Genie could not finish that. Please try again. ${check}`;
+
+const stream = (chunks: object[]) => ({
+  headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" },
+  body: chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join(""),
+});
+
+async function say(text: string) {
+  await page.getByLabel("Message Genie").fill(text);
+  await button("Send").click();
+}
+
+test("a streaming reply can be stopped, and Stop sends nothing", async () => {
+  await page.goto("/");
+  await expect(button("Send")).toBeVisible();
+  // route.fulfill sends a whole body at once, so a reply that stays open is made in the page.
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    const sent: object[] = [];
+    Object.assign(window, { sent });
+    window.fetch = async (input, init) => {
+      if (input !== "/api/genie") return real(input, init);
+      sent.push(JSON.parse(init!.body as string) as object);
+      const first = sent.length === 1;
+      const chunks = [
+        { type: "start" },
+        { type: "text-start", id: "t" },
+        { type: "text-delta", id: "t", delta: first ? "Looking for dosas" : "Done." },
+        ...(first ? [] : [{ type: "finish", finishReason: "stop" }]),
+      ];
+      const body = new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) {
+            const event = `data: ${JSON.stringify(chunk)}\n\n`;
+            controller.enqueue(new TextEncoder().encode(event));
+          }
+          if (!first) return controller.close();
+          init!.signal!.addEventListener("abort", () =>
+            controller.error(new DOMException("Aborted", "AbortError")),
+          );
+        },
+      });
+      const headers = {
+        "content-type": "text/event-stream",
+        "x-vercel-ai-ui-message-stream": "v1",
+      };
+      return new Response(body, { headers });
+    };
+  });
+  const sent = () =>
+    page.evaluate(() => (window as unknown as { sent: { interrupted?: boolean }[] }).sent);
+  const input = page.getByLabel("Message Genie");
+  const replies = page.getByTestId("genie-reply");
+
+  await say("show me dosas");
+  await expect(replies.last()).toContainText("Looking for dosas");
+  await expect(button("Stop")).toBeVisible();
+  await expect(button("Send")).toHaveCount(0);
+  // A second message can't overlap the first.
+  await input.fill("and an idli");
+  await input.press("Enter");
+  expect(await sent()).toHaveLength(1);
+  await shot("8-genie-streaming");
+
+  await button("Stop").click();
+  await expect(button("Send")).toBeEnabled();
+  await expect(page.getByText(`Stopped. ${check}`)).toBeVisible();
+  await expect(input).toHaveValue("and an idli");
+  expect(await sent()).toHaveLength(1);
+
+  // The server is told once that the last reply was not seen in full.
+  await button("Send").click();
+  await expect(replies.last()).toContainText("Done.");
+  await expect(page.getByText(`Stopped. ${check}`)).toBeHidden();
+  await say("thanks");
+  await expect(replies).toHaveCount(3);
+  await expect(button("Stop")).toHaveCount(0);
+  expect((await sent()).map((body) => body.interrupted)).toEqual([undefined, true, undefined]);
+});
+
+test("a failed reply shows a banner that can be dismissed", async () => {
+  const error = (status: number, message: string, code: string) => ({
+    status,
+    json: { error: message, code },
+  });
+  const failures = [
+    {
+      reply: error(429, "Too many requests. Try again later.", "RATE_LIMITED"),
+      banner: "Too many messages in a short time. Try again in a few minutes.",
+    },
+    {
+      reply: error(500, "Something went wrong.", "INTERNAL"),
+      banner: "Something went wrong.",
+    },
+    {
+      reply: stream([{ type: "start" }, { type: "error", errorText: "raw detail" }]),
+      banner: unfinished,
+    },
+    { reply: null, banner: unfinished },
+    {
+      reply: stream([
+        { type: "start" },
+        { type: "tool-input-available", toolCallId: "lost", toolName: "view_cart", input: {} },
+      ]),
+      banner: `The connection dropped before Genie finished. ${check}`,
+    },
+  ];
+  await page.goto("/");
+  const alert = page.getByRole("main").getByRole("alert");
+
+  for (const [i, { reply, banner }] of failures.entries()) {
+    await page.route("**/api/genie", (route) =>
+      reply ? route.fulfill(reply) : route.abort("connectionreset"),
+    );
+    await say(`message ${i}`);
+    await expect(alert).toHaveText(banner);
+    await expect(button("Stop")).toHaveCount(0);
+    if (i === failures.length - 1) await shot("9-genie-error");
+    await button("Dismiss").click();
+    await expect(alert).toHaveCount(0);
+    await page.unroute("**/api/genie");
+  }
+  await expect(page.getByTestId("genie-reply").last()).toContainText(
+    "Checked your cart · stopped before it answered",
+  );
+});
+
+/** What a test needs to prove the second click or the key repeat really happened. */
+interface Recorded {
+  clicks: number[];
+  repeats: boolean[];
+}
+
+async function record() {
+  await page.evaluate(() => {
+    const seen: Recorded = { clicks: [], repeats: [] };
+    Object.assign(window, { seen });
+    document.addEventListener("click", (event) => seen.clicks.push(event.detail), true);
+    document.addEventListener("keydown", (event) => seen.repeats.push(event.repeat), true);
+  });
+}
+const recorded = () => page.evaluate(() => (window as unknown as { seen: Recorded }).seen);
+
+async function holdEnter(target: Locator) {
+  await target.focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+}
+
+test("neither a double-click nor a held Enter confirms", async () => {
+  const orders: string[] = [];
+  const count = (request: { method(): string; url(): string }) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && /^\/api\/orders(\/[^/]+\/cancel)?$/.test(path)) {
+      orders.push(path);
+    }
+  };
+  page.on("request", count);
+  expect((await page.request.delete("/api/cart")).ok()).toBe(true);
+  await addDosa(6);
+  const before = await orderCount();
+  const preview = page.getByTestId("preview");
+  async function previewIt() {
+    await page.goto("/restaurants/R001");
+    await button("Preview order", cart()).click();
+    // The preview shows a moment before its button is enabled, and a disabled one can't be
+    // focused.
+    await expect(button("Confirm order · ₹2,058", preview)).toBeEnabled();
+    await record();
+  }
+
+  await previewIt();
+  // The control: without the guard, one held Enter clicks a button again and again.
+  await page.evaluate(() => {
+    const control = document.body.appendChild(document.createElement("button"));
+    control.id = "control";
+  });
+  await holdEnter(page.locator("#control"));
+  expect((await recorded()).clicks).toHaveLength(3);
+
+  await previewIt();
+  await button("Confirm order · ₹2,058", preview).dblclick();
+  await expect(preview).toContainText("Press once more");
+  await expect(button("Yes, place ₹2,058", preview)).toBeEnabled();
+  expect((await recorded()).clicks).toEqual([1, 2]);
+
+  await previewIt();
+  await holdEnter(button("Confirm order · ₹2,058", preview));
+  await expect(preview).toContainText("Press once more");
+  await expect(button("Yes, place ₹2,058", preview)).toBeFocused();
+  await expect(button("Yes, place ₹2,058", preview)).toBeEnabled();
+  expect((await recorded()).repeats).toEqual([false, true, true]);
+  expect((await recorded()).clicks).toHaveLength(1);
+  expect(orders).toEqual([]);
+  expect(await orderCount()).toBe(before);
+
+  // A press of its own does place it.
+  await button("Yes, place ₹2,058", preview).click();
+  await expect(cart()).toContainText("Order placed: ₹2,058");
+  expect(await orderCount()).toBe(before + 1);
+  expect(orders).toEqual(["/api/orders"]);
+  orders.length = 0;
+
+  await page.goto("/orders");
+  const order = page.getByTestId("order").first();
+  const status = order.getByTestId("order-status");
+  await expect(status).toContainText(/placed|accepted/);
+  await record();
+  await button("Cancel order", order).dblclick();
+  await expect(button("Yes, cancel it", order)).toBeEnabled();
+  expect((await recorded()).clicks).toEqual([1, 2]);
+
+  await button("Keep it", order).click();
+  await record();
+  await holdEnter(button("Cancel order", order));
+  await expect(button("Yes, cancel it", order)).toBeFocused();
+  await expect(button("Yes, cancel it", order)).toBeEnabled();
+  expect((await recorded()).repeats).toEqual([false, true, true]);
+  expect(orders).toEqual([]);
+  await expect(status).toContainText(/placed|accepted|preparing/);
+
+  await button("Yes, cancel it", order).click();
+  await expect(status).toHaveText("cancelled");
+  expect(orders).toHaveLength(1);
+  page.off("request", count);
 });
 
 test("an MCP token works as a bearer token until it is revoked", async ({ request }) => {

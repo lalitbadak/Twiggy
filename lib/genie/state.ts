@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db";
 import { genieState } from "../db/schema";
-import type { BudgetChange } from "./budget";
+import { readBudget } from "./budget";
 
 /** An offer lasts as long as a confirmation id does (D5). */
 export const OFFER_TTL_MS = 10 * 60 * 1000;
@@ -15,6 +15,9 @@ const budgets = z.array(z.object({ chat_id: z.string(), rupees: z.number() }));
 const call = z.object({ tool: z.string(), input: z.record(z.string(), z.unknown()) });
 export type Call = z.infer<typeof call>;
 
+/** Set by `markOfferStale` when the cart or profile changes after the offer was made. */
+const stale = z.boolean().optional();
+
 const pending = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("order"),
@@ -22,12 +25,24 @@ const pending = z.discriminatedUnion("kind", [
     total: z.number(),
     /** Set after the first yes to an order above ₹2,000. */
     asked_twice: z.boolean(),
+    stale,
   }),
-  z.object({ kind: z.literal("calls"), calls: z.array(call).min(1) }),
+  z.object({
+    kind: z.literal("calls"),
+    calls: z.array(call).min(1),
+    /** The cart the calls were offered on, to catch a change made while the reply streamed. */
+    cart_version: z.number().optional(),
+    stale,
+  }),
 ]);
 export type Pending = z.infer<typeof pending>;
 
-const shownDish = z.object({ dish_id: z.string(), name: z.string(), price: z.number() });
+const shownDish = z.object({
+  dish_id: z.string(),
+  name: z.string(),
+  price: z.number(),
+  restaurant_id: z.string().optional(),
+});
 export type ShownDish = z.infer<typeof shownDish>;
 
 export interface Memory {
@@ -35,7 +50,14 @@ export interface Memory {
   shown: ShownDish[];
 }
 
-const NOTHING: Memory = { pending: null, shown: [] };
+export interface Taken extends Memory {
+  /** The budget that holds for this message. */
+  budget: number | null;
+  /** This message dropped the budget. */
+  cleared: boolean;
+  /** When the offer was made, if there is one. */
+  offeredAt: Date | null;
+}
 
 /**
  * Starts a turn and takes what the last one left. The offer is emptied here, so it can only be
@@ -47,9 +69,9 @@ export async function takeMemory(
   userId: string,
   chatId: string,
   turnId: string,
-  change: BudgetChange,
+  message: string,
   now = new Date(),
-): Promise<Memory & { budget: number | null }> {
+): Promise<Taken> {
   return db.transaction(async (tx) => {
     const fresh = { chatId, turnId, pending: null, shown: [], updatedAt: now };
     await tx.insert(genieState).values({ userId, ...fresh }).onConflictDoNothing();
@@ -62,21 +84,24 @@ export async function takeMemory(
 
     const kept = budgets.catch([]).parse(row.budgets);
     const before = kept.find((entry) => entry.chat_id === chatId)?.rupees ?? null;
-    const budget = change === null ? before : change === "clear" ? null : change;
+    const { stored, cap, cleared } = readBudget(message, before);
     const others = kept.filter((entry) => entry.chat_id !== chatId);
-    const next = budget === null ? others : [...others, { chat_id: chatId, rupees: budget }];
+    const next = stored === null ? others : [...others, { chat_id: chatId, rupees: stored }];
 
     await tx
       .update(genieState)
       .set({ ...fresh, budgets: next.slice(-MAX_BUDGET_CHATS) })
       .where(eq(genieState.userId, userId));
+    const taken = { budget: cap, cleared };
     if (row.chatId !== chatId || now.getTime() - row.updatedAt.getTime() >= OFFER_TTL_MS) {
-      return { ...NOTHING, budget };
+      return { ...taken, pending: null, shown: [], offeredAt: null };
     }
+    const offer = pending.nullable().catch(null).parse(row.pending);
     return {
-      budget,
-      pending: pending.nullable().catch(null).parse(row.pending),
+      ...taken,
+      pending: offer,
       shown: z.array(shownDish).catch([]).parse(row.shown),
+      offeredAt: offer && row.updatedAt,
     };
   });
 }
@@ -91,6 +116,6 @@ export async function saveMemory(
 ) {
   await db
     .update(genieState)
-    .set({ ...memory, updatedAt: now })
+    .set({ pending: memory.pending, shown: memory.shown, updatedAt: now })
     .where(and(eq(genieState.userId, userId), eq(genieState.turnId, turnId)));
 }

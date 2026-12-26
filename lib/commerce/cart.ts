@@ -7,6 +7,7 @@ import {
   travelMinutes,
   type Settings,
 } from "./delivery";
+import { markOfferStale } from "./offers";
 import {
   buildRules,
   dishAllergens,
@@ -86,6 +87,7 @@ async function saveCart(tx: Db, userId: string, restaurantId: string | null, now
     .update(carts)
     .set({ restaurantId, version: sql`${carts.version} + 1`, updatedAt: now })
     .where(eq(carts.userId, userId));
+  await markOfferStale(tx, userId);
 }
 
 /** The row stays, so the version never restarts and an old confirmation can't match again. */

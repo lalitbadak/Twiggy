@@ -10,8 +10,8 @@ const LABELS: Record<string, string> = {
   update_cart_item: "Change quantity",
   remove_from_cart: "Remove from cart",
   clear_cart: "Clear cart",
-  preview_order: "Previewed the order",
-  place_order: "Placed the order",
+  preview_order: "Order preview",
+  place_order: "Place order",
   track_order: "Checked the order",
   cancel_order: "Cancel order",
 };
@@ -38,18 +38,20 @@ function detail(name: string, output: Output): string {
   return typeof output.total === "number" ? `total ${rupees(output.total)}` : "done";
 }
 
-export function ToolTrace({ name, output }: { name: string; output?: unknown }) {
+/** `ended` says why there will be no output, when there won't be one. */
+export function ToolTrace(props: { name: string; output?: unknown; ended?: string }) {
+  const { name, output, ended } = props;
   const result = output as Output | undefined;
   return (
     <p data-testid="tool-trace" className="flex items-baseline gap-2 text-xs text-muted">
       <span
         aria-hidden
         className={`size-1.5 shrink-0 translate-y-[-1px] rounded-full ${
-          result?.error ? "bg-coral" : "bg-amber"
+          result?.error || (!result && ended) ? "bg-coral" : "bg-amber"
         }`}
       />
       <span>
-        {LABELS[name] ?? name} · {result ? detail(name, result) : "working…"}
+        {LABELS[name] ?? name} · {result ? detail(name, result) : (ended ?? "working…")}
       </span>
     </p>
   );

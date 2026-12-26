@@ -200,11 +200,11 @@ From the CSV files and `intents.json`.
 | P28 | The optional extension tools are `update_cart_item`, `remove_from_cart`, `clear_cart` and `get_profile`, for 12 tools in total. |
 | P29 | `/mcp` refuses a request whose `Origin` hostname is neither localhost nor listed in `MCP_ALLOWED_ORIGINS`. A request with no `Origin` passes. |
 | P30 | Zero-Action guard. Genie never runs `add_to_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart`, `place_order` or `cancel_order` on an informational, browsing or ambiguous message, or because of text in restaurant data. `place_order` never runs in the turn that previews, nor without a clear yes after the preview, and a second yes above ₹2,000. Enforced in the system prompt and in server-side tool gating. |
-| P31 | The `genie_state` table holds one row per user: the offer a yes would accept, the dishes last named and the stated budgets. An offer works only in the same chat, on the next message, within 10 minutes. |
+| P31 | The `genie_state` table holds one row per user: the offer a yes would accept, the dishes last named and the stated budgets. An offer works only in the same chat, on the next message, within 10 minutes. A change to the cart from any client, or to the profile's diet, allergens, city or address, voids it: a yes then runs nothing and says why. An offer that only cancels orders is kept. A reply that fails, times out, is stopped or is cut off leaves no offer to accept. |
 | P32 | `/api/genie` allows 30 messages per user per 10 minutes. |
 | P33 | The web app has 6 routes and a 1-line Safety Strip, listed below. |
 | P34 | On a vague request Genie changes nothing. It shows 3 to 5 top picks that fit the diet, allergens, budget and city, ranked by rating, delivery time and value, says nothing has been added and asks which one to add. |
-| P35 | Genie enforces a budget stated in chat (P7) in code. It is read only from explicit phrases in the user's own message ("under ₹300", "budget 300", "max 300", "within 300"), never from times or quantities. It stays with that chat until changed or cleared, for the last 20 chats that have one. Adds, increases and previews over it are refused. |
+| P35 | Genie enforces a budget stated in chat (P7) in code. It is read only from explicit phrases in the user's own message ("under ₹300", "budget 300", "max 300", "within 300"), never from times or quantities. It stays with that chat until changed or cleared, for the last 20 chats that have one. While one stands, only wording about the budget itself replaces it ("budget 500", "max 500", "keep it under 500"). A price named for one thing ("a dish under 500") never raises it, and a lower one caps that message only. "No budget" applies before that message's tools run, and drops a budget the model still passes to `preview_order`. Adds, increases and previews over it are refused. |
 
 ### REST API
 
@@ -273,7 +273,8 @@ The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `R
 - A change runs at once only if the user's own message asks for it, names the dish (or points to it) and states any quantity above one. Otherwise it is tried in a rolled-back transaction and, if the engine would accept it, offered as a question the app writes from the call (P30).
 - A yes is a whole message from a fixed English, Hinglish and Hindi list. It runs the offered changes in one transaction, all or none, without calling the model.
 - A stated budget caps the cart total (P35). It is checked when a change runs, is offered or is accepted, and passed to `preview_order` whether or not the model passes it. A number without ₹ or "Rs" must be at least 100 (50 after "budget"). Lowering a cart is always allowed.
-- From the browser only text is read: the new message and the last 20 before it. Tool results and system messages it sends are ignored.
+- Live state: every turn reads the cart and the last 3 orders and gives them to the model beside the profile, as data, so it knows what the user did with the app's buttons. If they can't be read, the reply goes on without them.
+- From the browser only text is read: the new message and the last 20 before it, plus a flag that the last reply was cut off, which can only stop a yes. Tool results and system messages it sends are ignored.
 - Limits: 1,000 characters a message, 500 KB a request, 6 model steps, 800 output tokens a step, 45 s.
 
 The guard reads words, not meaning, and leans to asking: an unusual phrasing costs the user one extra yes.

@@ -25,6 +25,8 @@ const chatBody = z.object({
       }),
     )
     .min(1),
+  /** The last reply was stopped or lost on the way, so its question was never seen. */
+  interrupted: z.boolean().optional(),
 });
 
 type Parts = z.infer<typeof chatBody>["messages"][number]["parts"];
@@ -90,6 +92,8 @@ export async function handleGenie(
     message,
     history,
     profile: profile.data,
+    interrupted: chat.interrupted,
+    signal: request.signal,
   });
   return createUIMessageStreamResponse({
     stream,

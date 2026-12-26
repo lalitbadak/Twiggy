@@ -15,17 +15,21 @@ import { describeError } from "../api/respond";
 import { LARGE_ORDER_RUPEES } from "../commerce/orders";
 import type { ProfileData } from "../commerce/profile";
 import type { CommerceContext } from "../commerce/types";
-import { budgetChange } from "./budget";
-import { applyCalls, createTurn, doneText, MODEL_TOOLS } from "./guard";
+import { applyCalls, createTurn, doneText, MODEL_TOOLS, onlyCancels } from "./guard";
 import { isCleanYes } from "./intent";
+import { cartLine, liveNote, readLive, type Live } from "./live";
 import { instructions } from "./prompt";
-import { saveMemory, takeMemory, type Pending, type ShownDish } from "./state";
+import { saveMemory, takeMemory, type Pending, type ShownDish, type Taken } from "./state";
 
 export const MAX_STEPS = 6;
 export const MAX_HISTORY = 20;
 const TIMEOUT_MS = 45_000;
 const MAX_OUTPUT_TOKENS = 800;
 const SORRY = "Genie could not finish that. Please try again.";
+
+const CUT_OFF =
+  "My last reply was cut off, so I did not act on that yes. Please ask me again.";
+const MOVED = "Nothing was changed. Your cart or profile changed after I asked.";
 
 export interface PastMessage {
   role: "user" | "assistant";
@@ -40,6 +44,10 @@ interface ReplyOptions {
   message: string;
   history: PastMessage[];
   profile: ProfileData;
+  /** The browser says the last reply never reached the user in full. */
+  interrupted?: boolean;
+  /** Aborts when the browser goes away. */
+  signal?: AbortSignal;
 }
 
 function say(writer: UIMessageStreamWriter, text: string) {
@@ -53,7 +61,12 @@ function say(writer: UIMessageStreamWriter, text: string) {
 function modelMessages({ history, message }: ReplyOptions, shown: ShownDish[]): ModelMessage[] {
   const past = history.slice(-MAX_HISTORY);
   const last = past.findLastIndex((entry) => entry.role === "assistant");
-  const ids = shown.map((dish) => `${dish.dish_id} "${dish.name}" ₹${dish.price}`).join("; ");
+  const ids = shown
+    .map((dish) => {
+      const at = dish.restaurant_id ? ` at ${dish.restaurant_id}` : "";
+      return `${dish.dish_id} "${dish.name}" ₹${dish.price}${at}`;
+    })
+    .join("; ");
   return [
     ...past.map(({ role, text }, i) => ({
       role,
@@ -63,14 +76,34 @@ function modelMessages({ history, message }: ReplyOptions, shown: ShownDish[]): 
   ];
 }
 
-/** What the last turns left for this one. */
-type Remembered = Awaited<ReturnType<typeof takeMemory>>;
+const movedReply = (live: Live | null) => [MOVED, cartLine(live)].filter(Boolean).join(" ");
+
+/** Why a "yes" can no longer be acted on, in the app's words. Null if it still can be. */
+function whyVoid(offer: Pending, offeredAt: Date | null, live: Live | null): string | null {
+  if (!offer.stale) return null;
+  if (offer.kind === "calls") return onlyCancels(offer.calls) ? null : movedReply(live);
+  if (live && live.cart.items.length === 0) {
+    const latest = live.orders[0];
+    if (latest && offeredAt && new Date(latest.placed_at) >= offeredAt) {
+      return (
+        `A ₹${latest.total} order from ${latest.restaurant.name} was already placed after ` +
+        "that preview, so I did not place another one."
+      );
+    }
+    return "Your cart is empty now, so there is nothing to place.";
+  }
+  return (
+    "Your cart or profile changed after that preview, so I did not place it. " +
+    'Say "checkout" for a new preview.'
+  );
+}
 
 async function acceptOffer(
   writer: UIMessageStreamWriter,
   options: ReplyOptions,
   offer: Pending,
   budget: number | null,
+  live: Live | null,
 ) {
   const { ctx, requestId } = options;
   const large = offer.kind === "order" && offer.total > LARGE_ORDER_RUPEES;
@@ -90,7 +123,12 @@ async function acceptOffer(
             input: { confirmation_id: offer.confirmation_id, confirm_large_order: large },
           },
         ];
-  const results = await applyCalls(ctx, calls, requestId, budget);
+  // place_order checks the cart itself. Held calls are checked against the cart they were
+  // offered on, which may have changed while that reply was still streaming.
+  const version =
+    offer.kind === "calls" && !onlyCancels(offer.calls) ? offer.cart_version : undefined;
+  const results = await applyCalls(ctx, calls, requestId, budget, version);
+  if (!results) return say(writer, movedReply(live));
   const failed = results.find((result) => !result.outcome.ok);
   // Show only what stands: after a failure the earlier calls were rolled back.
   for (const { call, outcome } of failed ? [failed] : results) {
@@ -115,15 +153,24 @@ async function acceptOffer(
   );
 }
 
-const isHeld = (output: unknown) => (output as { held?: boolean } | null)?.held === true;
+type Output = { held?: boolean; code?: string } | null;
 
 async function converse(
   writer: UIMessageStreamWriter,
   options: ReplyOptions,
-  { shown, budget }: Remembered,
+  { shown, budget, cleared, pending }: Taken,
+  live: Live | null,
 ) {
-  const { ctx, model, requestId, message, profile } = options;
-  const turn = createTurn({ ctx, requestId, message, shown, budget });
+  const { ctx, model, requestId, message, profile, signal } = options;
+  const turn = createTurn({
+    ctx,
+    requestId,
+    message,
+    shown,
+    budget,
+    cleared,
+    previous: pending,
+  });
   const tools: ToolSet = Object.fromEntries(
     MODEL_TOOLS.map((definition) => [
       definition.name,
@@ -134,13 +181,14 @@ async function converse(
       }),
     ]),
   );
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const result = streamText({
     model,
-    instructions: instructions(profile, budget),
+    instructions: instructions(profile, budget, { cleared, live: liveNote(live) }),
     messages: modelMessages(options, shown),
     tools,
     stopWhen: [isStepCount(MAX_STEPS), () => turn.finished],
-    abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+    abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     maxRetries: 1,
     onError: ({ error }) => console.error(`[${requestId}] genie ${describeError(error)}`),
@@ -148,6 +196,10 @@ async function converse(
 
   let reply = "";
   let holding = false;
+  let broken = false;
+  let capped = false;
+  /** What the model said after the budget stopped something. */
+  let explanation = "";
   const muted = new Set<string>();
   const chunks = toUIMessageStream({
     stream: result.stream,
@@ -158,39 +210,60 @@ async function converse(
   });
   for await (const chunk of chunks) {
     if (chunk.type === "abort") {
-      console.error(`[${requestId}] genie timed out`);
+      broken = true;
+      console.error(`[${requestId}] genie ${signal?.aborted ? "stopped" : "timed out"}`);
       writer.write({ type: "error", errorText: SORRY });
       continue;
     }
-    // Once a change is held, what the model says about it is dropped: the app asks instead.
-    if (chunk.type === "tool-output-available" && isHeld(chunk.output)) holding = true;
+    if (chunk.type === "error") broken = true;
+    if (chunk.type === "tool-output-available") {
+      const output = chunk.output as Output;
+      // Once a change is held, what the model says about it is dropped: the app asks instead.
+      if (output?.held === true) holding = true;
+      if (output?.code === "OVER_BUDGET") capped = true;
+    }
     if (chunk.type === "text-start" && holding) muted.add(chunk.id);
     const isText =
       chunk.type === "text-start" || chunk.type === "text-delta" || chunk.type === "text-end";
     if (isText && muted.has(chunk.id)) continue;
-    if (chunk.type === "text-delta") reply += chunk.delta;
+    if (chunk.type === "text-delta") {
+      reply += chunk.delta;
+      if (capped) explanation += chunk.delta;
+    }
     writer.write(chunk);
   }
 
+  // The browser stops reading at an error, so the question would never be seen. Nothing is
+  // left for a "yes" to accept.
+  if (broken || signal?.aborted) {
+    await saveMemory(ctx.db, ctx.user.id, requestId, { pending: null, shown: [] });
+    return;
+  }
   // Saved before the question is shown, so a quick "yes" finds it.
   await saveMemory(ctx.db, ctx.user.id, requestId, turn.memory(reply));
-  const closing = [turn.notice(), turn.question()].filter(Boolean).join(" ");
+  const closing = [turn.notice(explanation), turn.question()].filter(Boolean).join(" ");
   if (closing) say(writer, closing);
 }
 
 export function genieReply(options: ReplyOptions) {
-  const { ctx, requestId, chatId, message } = options;
+  const { ctx, requestId, chatId, message, interrupted = false } = options;
   return createUIMessageStream({
     execute: async ({ writer }) => {
       writer.write({ type: "start" });
-      const change = budgetChange(message);
-      const memory = await takeMemory(ctx.db, ctx.user.id, chatId, requestId, change);
-      if (memory.pending && isCleanYes(message)) {
-        await acceptOffer(writer, options, memory.pending, memory.budget);
+      // The app's state is read on every turn: the user may have used its buttons since.
+      const [memory, live] = await Promise.all([
+        takeMemory(ctx.db, ctx.user.id, chatId, requestId, message),
+        readLive(ctx, requestId),
+      ]);
+      const offer = memory.pending;
+      if (offer && isCleanYes(message)) {
+        const refusal = interrupted ? CUT_OFF : whyVoid(offer, memory.offeredAt, live);
+        if (refusal) say(writer, refusal);
+        else await acceptOffer(writer, options, offer, memory.budget, live);
       } else {
-        await converse(writer, options, memory);
+        await converse(writer, options, memory, live);
       }
-      writer.write({ type: "finish" });
+      writer.write({ type: "finish", finishReason: "stop" });
     },
     onError: (error) => {
       console.error(`[${requestId}] genie ${describeError(error)}`);

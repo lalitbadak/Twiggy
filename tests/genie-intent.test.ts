@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { budgetChange } from "@/lib/genie/budget";
+import { budgetChange, readBudget } from "@/lib/genie/budget";
 import {
   clausesAsking,
   isCleanYes,
@@ -231,6 +231,52 @@ describe("budgetChange", () => {
     "keeps the budget after %j",
     (message) => expect(budgetChange(message)).toBeNull(),
   );
+});
+
+describe("readBudget while ₹300 stands", () => {
+  it.each([
+    "add something for 500",
+    "dish for 500",
+    "something under 500",
+    "500 tak kuch do",
+    "find a dosa under 500 and tell me the total",
+    "keep the dosa and add something under 500",
+  ])(
+    "keeps it after %j",
+    (message) => expect(readBudget(message, 300)).toMatchObject({ stored: 300, cap: 300 }),
+  );
+
+  it.each<[string, number]>([
+    ["set my budget to 500", 500],
+    ["raise the budget to 500", 500],
+    ["change budget to 500", 500],
+    ["update my budget to 500", 500],
+    ["budget 500", 500],
+    ["max 500", 500],
+    ["500 budget", 500],
+    ["keep it under 200", 200],
+    ["make it under 500", 500],
+    ["under 500 in total", 500],
+    ["forget the budget, under 700", 700],
+  ])("replaces it on %j", (message, rupees) =>
+    expect(readBudget(message, 300)).toMatchObject({ stored: rupees, cap: rupees }),
+  );
+
+  it("lets a lower price cap one message only", () => {
+    expect(readBudget("something under 200", 300)).toMatchObject({ stored: 300, cap: 200 });
+  });
+
+  it("reads any price as the budget when none stands", () => {
+    expect(readBudget("a dosa under 500", null)).toMatchObject({ stored: 500, cap: 500 });
+  });
+
+  it("says when a message dropped it", () => {
+    expect(readBudget("No budget. Add 12 biryanis", 300)).toEqual({
+      stored: null,
+      cap: null,
+      cleared: true,
+    });
+  });
 });
 
 describe("genieModel", () => {

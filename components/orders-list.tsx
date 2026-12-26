@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { OrderView } from "@/lib/commerce/orders";
 import { api, messageOf } from "@/lib/web/api";
 import { rupees } from "@/lib/web/format";
+import { deliberate } from "@/lib/web/press";
 import { useLive } from "@/lib/web/use-live";
 
 const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;
@@ -68,7 +69,7 @@ function Order({ order, onChange }: { order: OrderView; onChange: () => Promise<
         <div className="mt-3 flex gap-2">
           {sure ? (
             <>
-              <button className="btn-primary" disabled={busy} onClick={() => void cancel()}>
+              <button className="btn-primary" disabled={busy} {...deliberate(() => void cancel())}>
                 Yes, cancel it
               </button>
               <button className="btn-ghost" disabled={busy} onClick={() => setSure(false)}>

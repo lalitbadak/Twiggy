@@ -14,6 +14,8 @@ import { ToolTrace } from "./tool-trace";
 
 const MAX_MESSAGE = 1000;
 const SORRY = "Genie could not finish that. Please try again.";
+const CHECK = "Your cart and orders here show what actually happened.";
+const SLOW_DOWN = "Too many messages in a short time. Try again in a few minutes.";
 
 /** The route's refusals arrive as a JSON body in the error's message. */
 function refusalOf(error: Error | undefined): { error?: string; code?: string } {
@@ -25,7 +27,8 @@ function refusalOf(error: Error | undefined): { error?: string; code?: string } 
   }
 }
 
-function Message({ message }: { message: UIMessage }) {
+/** `writing` is set while this reply is still streaming. */
+function Message({ message, writing }: { message: UIMessage; writing: boolean }) {
   if (message.role === "user") {
     return (
       <li className="ml-10 self-end rounded-2xl rounded-br-md bg-amber px-4 py-2 text-sm text-char">
@@ -45,14 +48,20 @@ function Message({ message }: { message: UIMessage }) {
         }
         if (!isToolUIPart(part)) return null;
         const output = part.state === "output-available" ? part.output : undefined;
-        return <ToolTrace key={i} name={getToolName(part)} output={output} />;
+        const ended =
+          part.state === "output-error"
+            ? "not run"
+            : writing
+              ? undefined
+              : "stopped before it answered";
+        return <ToolTrace key={i} name={getToolName(part)} output={output} ended={ended} />;
       })}
     </li>
   );
 }
 
 export function GenieScreen() {
-  const { messages, sendMessage, status, error } = useGenieChat();
+  const { messages, sendMessage, stop, status, error, ending, dismiss } = useGenieChat();
   const cart = useLive<CartView>("/api/cart");
   const orders = useLive<{ orders: OrderView[] }>("/api/orders?limit=3");
   const [text, setText] = useState("");
@@ -103,6 +112,14 @@ export function GenieScreen() {
     (order) => order.status !== "DELIVERED" && order.status !== "CANCELLED",
   );
 
+  const problem = error
+    ? refusal.code === "RATE_LIMITED"
+      ? SLOW_DOWN
+      : (refusal.error ?? `${SORRY} ${CHECK}`)
+    : ending === "lost"
+      ? `The connection dropped before Genie finished. ${CHECK}`
+      : undefined;
+
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <section className="card flex h-[calc(100vh-11rem)] min-h-[28rem] flex-col">
@@ -112,18 +129,28 @@ export function GenieScreen() {
           not ask for.
         </p>
         <ul className="mt-4 flex flex-1 flex-col gap-3 overflow-y-auto" aria-live="polite">
-          {messages.map((message) => (
-            <Message key={message.id} message={message} />
+          {messages.map((message, i) => (
+            <Message
+              key={message.id}
+              message={message}
+              writing={busy && i === messages.length - 1}
+            />
           ))}
           {status === "submitted" && <li className="text-xs text-muted">Genie is thinking…</li>}
+          {ending === "stopped" && <li className="text-xs text-muted">Stopped. {CHECK}</li>}
           <li aria-hidden>
             <div ref={end} />
           </li>
         </ul>
-        {error && (
-          <p role="alert" className="problem mt-3">
-            {refusal.error ?? SORRY}
-          </p>
+        {problem && (
+          <div className="mt-3 flex items-center gap-2">
+            <p role="alert" className="problem flex-1">
+              {problem}
+            </p>
+            <button type="button" className="btn-ghost" onClick={dismiss}>
+              Dismiss
+            </button>
+          </div>
         )}
         <form onSubmit={send} className="mt-3 flex gap-2">
           <input
@@ -134,9 +161,16 @@ export function GenieScreen() {
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
-          <button className="btn-primary" disabled={busy || !text.trim()}>
-            Send
-          </button>
+          {/* Keyed, so a click on Stop can't land on a submit button and send the next draft. */}
+          {busy ? (
+            <button key="stop" type="button" className="btn-ghost" onClick={() => void stop()}>
+              Stop
+            </button>
+          ) : (
+            <button key="send" className="btn-primary" disabled={!text.trim()}>
+              Send
+            </button>
+          )}
         </form>
       </section>
 

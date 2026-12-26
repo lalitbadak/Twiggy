@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-27: Hardening and unified-system pass
+
+- A cart change from anywhere (web, REST, MCP, placing an order) and a change of diet, allergens, city or address now mark Genie's pending offer stale (`lib/commerce/offers.ts`). A "yes" to a stale order preview or held change does nothing, except a cancel offer. No migration.
+- Every Genie turn reads the live cart and last 3 orders and gives them to the model (`lib/genie/live.ts`).
+- Budget: while one stands, a price named for one item ("a dish for under 500") no longer replaces it, only caps that message. "No budget" also drops a budget the model passes to the preview. The budget notice now names the words that change it and doesn't repeat a refusal the model already explained.
+- Web: Stop button while Genie streams, a dismissible error banner (429, errors, dropped stream), and a second confirmation must be its own press (large orders, cancel). A rejected tool call no longer reads as "working".
+- A reply that failed, timed out, was stopped or was cut off leaves nothing for a "yes" to accept.
+- Also fixed: a change held before the same change was made in the app could run twice; the same dish added twice in one reply; "cancel it" after an unplaced offer cancelling an older real order; a preview question left standing after a later change in the same reply; a preview panel staying up after a profile change blocked a dish.
+- The prompt asks for one dish name or one restaurant name per search and reuse of ids, which now include each dish's restaurant.
+- `npm test` passes from both `c:\` and `C:\` (`vitest.config.mts`).
+- Updated `docs/SPEC.md` to match: P31, P35 and the live state in the Genie section.
+- Added three end-to-end tests: Stop during a streaming reply, the error banner (429, 500, error chunk, dropped connection, unfinished stream), and double-click and held Enter on both confirmations. Replies are stubbed in the browser.
+- `typecheck`, `lint`, `test` (555 passed), `build` and the end-to-end suite (16 passed, one temporary user, removed afterwards) all passed.
+- Genie has still not run against a real model.
+- Committed, not pushed.
+
 ## 2026-12-26: Step 5b
 
 - Added the web app (P33): `/`, `/login`, `/profile`, `/restaurants`, `/restaurants/[id]` and `/orders` in `app/`, with `components/` and `lib/web/`. A dark charcoal design with amber and coral accents and no web fonts. The placeholder `app/page.tsx` is gone.

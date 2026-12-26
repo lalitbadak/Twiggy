@@ -8,6 +8,7 @@ import type { CartView } from "@/lib/commerce/cart";
 import type { OrderView, PreviewData } from "@/lib/commerce/orders";
 import { api, messageOf } from "@/lib/web/api";
 import { allergenLabel, previewMatches, rupees } from "@/lib/web/format";
+import { deliberate } from "@/lib/web/press";
 import type { Live } from "@/lib/web/use-live";
 
 interface Props {
@@ -33,7 +34,12 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
     .sort((a, b) => a.expires_at.localeCompare(b.expires_at))
     .at(-1);
   const preview = latest?.confirmation_id === spent ? undefined : latest;
-  const current = preview && view && previewMatches(preview, view);
+  // A profile change can block a dish without changing the cart, so that hides it too.
+  const current =
+    preview &&
+    view &&
+    previewMatches(preview, view) &&
+    view.items.every((item) => item.blocked.length === 0);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -185,7 +191,7 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
           <button
             className="btn-primary mt-3 w-full"
             disabled={busy}
-            onClick={() => confirm(preview)}
+            {...deliberate(() => confirm(preview))}
           >
             {largeAsked === preview.confirmation_id ? "Yes, place " : "Confirm order · "}
             {rupees(preview.total)}
@@ -196,7 +202,9 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
       {view && view.items.length > 0 && !current && (
         <>
           {preview && (
-            <p className="mt-3 text-xs text-coral">Your cart changed. Preview it again.</p>
+            <p className="mt-3 text-xs text-coral">
+              Your cart or profile changed. Preview it again.
+            </p>
           )}
           <button className="btn-primary mt-3 w-full" disabled={busy} onClick={makePreview}>
             Preview order
