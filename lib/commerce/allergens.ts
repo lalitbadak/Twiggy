@@ -65,16 +65,38 @@ const OTHER_WORDS: ReadonlyArray<readonly [readonly Allergen[], readonly string[
   [["shellfish", "fish"], ["seafood", "sea food"]],
 ];
 
+// Every word we recognise, the allergen names included, with "_" read as a space.
 // A Map, so that words such as "constructor" are not mistaken for entries.
-const SYNONYMS = new Map<string, readonly Allergen[]>(
-  OTHER_WORDS.flatMap(([allergens, words]) => words.map((word) => [word, allergens] as const)),
-);
+const KNOWN = new Map<string, readonly Allergen[]>([
+  ...ALLERGENS.map((name) => [name.replace("_", " "), [name]] as const),
+  ...OTHER_WORDS.flatMap(([allergens, words]) =>
+    words.map((word) => [word, allergens] as const),
+  ),
+]);
+
+/**
+ * The allergens named inside a phrase such as "peanut allergy" (P26). Two-word names are
+ * tried first, so "tree nut allergy" means tree nuts and not every nut.
+ */
+function allergensWithin(phrase: string): Allergen[] {
+  const words = phrase.split(/[^a-z0-9]+/).filter(Boolean);
+  const found: Allergen[] = [];
+  for (let i = 0; i < words.length; ) {
+    const pair = KNOWN.get(`${words[i]} ${words[i + 1]}`);
+    found.push(...(pair ?? KNOWN.get(words[i]) ?? []));
+    i += pair ? 2 : 1;
+  }
+  return found;
+}
 
 export function isKnownAllergen(value: string): value is Allergen {
   return (ALLERGENS as readonly string[]).includes(value);
 }
 
-/** Applies synonyms and removes repeats. Unrecognised words are kept, never dropped. */
+/**
+ * Applies synonyms and removes repeats. An unrecognised entry is kept, never dropped, and
+ * any allergen named inside it is added as well.
+ */
 export function normalizeAllergens(values: readonly string[]): string[] {
   const result = new Set<string>();
   for (const value of values) {
@@ -82,7 +104,9 @@ export function normalizeAllergens(values: readonly string[]): string[] {
     if (!word) continue;
     // "tree-nuts", "tree_nuts" and "tree  nuts" all read as "tree nuts".
     const spaced = word.replace(/[\s_-]+/g, " ");
-    for (const allergen of SYNONYMS.get(spaced) ?? [word]) result.add(allergen);
+    for (const allergen of KNOWN.get(spaced) ?? [word, ...allergensWithin(spaced)]) {
+      result.add(allergen);
+    }
   }
   return [...result];
 }

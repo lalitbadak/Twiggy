@@ -1,0 +1,293 @@
+import { eq } from "drizzle-orm";
+import { dishes, restaurants } from "../db/schema";
+import { canonicalCity, type City } from "./cities";
+import { deliveryPoint, resolveSettings, travelMinutes } from "./delivery";
+import {
+  buildRules,
+  dishAllergens,
+  dishBlocks,
+  findRestaurant,
+  loadProfile,
+  restaurantBlocks,
+  restaurantColumns,
+  wordsOf,
+  type Block,
+  type Dish,
+  type Restaurant,
+} from "./safety";
+import {
+  menuInput,
+  ok,
+  parseInput,
+  refuse,
+  searchInput,
+  type CommerceContext,
+  type MenuInput,
+  type Result,
+  type SearchInput,
+} from "./types";
+
+const DISHES_PER_RESTAURANT = 5;
+
+export function dishView(dish: Dish, travel: number | null) {
+  return {
+    dish_id: dish.id,
+    restaurant_id: dish.restaurantId,
+    name: dish.name,
+    price: dish.price,
+    veg_type: dish.vegType,
+    jain_friendly: dish.jainFriendly,
+    spice_level: dish.spiceLevel,
+    allergens: dishAllergens(dish),
+    rating: dish.rating,
+    prep_minutes: dish.prepMinutes,
+    eta_minutes: travel === null ? null : dish.prepMinutes + travel,
+  };
+}
+
+export type DishView = ReturnType<typeof dishView>;
+
+export function restaurantView(restaurant: Restaurant, blocks: Block[]) {
+  return {
+    restaurant_id: restaurant.id,
+    name: restaurant.name,
+    city: restaurant.city,
+    cuisine: restaurant.cuisine,
+    rating: restaurant.rating,
+    price_band: restaurant.priceBand,
+    open_hours: restaurant.openHours,
+    is_open: restaurant.isOpen,
+    orderable: blocks.length === 0,
+    unavailable: blocks,
+  };
+}
+
+export type RestaurantView = ReturnType<typeof restaurantView>;
+
+export type SearchFilter =
+  | "cuisine"
+  | "query"
+  | "open"
+  | "min_rating"
+  | "diet"
+  | "allergens"
+  | "spice"
+  | "max_price"
+  | "max_eta_minutes";
+
+export interface SearchData {
+  city: City;
+  total_restaurants: number;
+  restaurants: (RestaurantView & {
+    eta_minutes: number;
+    matching_dishes: number;
+    dishes: DishView[];
+  })[];
+  /** Set when nothing matched: the filter that removed the last candidate. */
+  no_match: { filter: SearchFilter; message: string } | null;
+  unchecked_allergens: string[];
+}
+
+interface Candidate {
+  restaurant: Restaurant;
+  travel: number;
+  dishes: Dish[];
+}
+
+/** Every word asked for appears whole in the text, give or take a plural "s". */
+function containsWords(text: string, wanted: string): boolean {
+  const have = new Set(wordsOf(text));
+  const words = wordsOf(wanted);
+  return (
+    words.length > 0 &&
+    words.every(
+      (word) =>
+        have.has(word) || have.has(`${word}s`) || (word.endsWith("s") && have.has(word.slice(0, -1))),
+    )
+  );
+}
+
+export async function searchRestaurants(
+  ctx: CommerceContext,
+  input: SearchInput = {},
+): Promise<Result<SearchData>> {
+  const parsed = parseInput(searchInput, input);
+  if (!parsed.ok) return parsed;
+  const loaded = await loadProfile(ctx.db, ctx.user.id);
+  if (!loaded.ok) return loaded;
+
+  const filters = parsed.data;
+  const profile = loaded.data;
+  if (filters.city && canonicalCity(filters.city) !== profile.city) {
+    return refuse("OTHER_CITY", `You can only order from restaurants in ${profile.city}.`);
+  }
+
+  const rules = buildRules(profile, filters);
+  const now = ctx.now ?? new Date();
+  const settings = resolveSettings(ctx.settings);
+  const point = deliveryPoint(profile);
+
+  const rows = await ctx.db
+    .select({ restaurant: restaurantColumns, dish: dishes })
+    .from(dishes)
+    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+    .where(eq(restaurants.city, rules.city));
+  const byRestaurant = new Map<string, Candidate>();
+  for (const { restaurant, dish } of rows) {
+    const candidate = byRestaurant.get(restaurant.id) ?? {
+      restaurant,
+      travel: travelMinutes(restaurant, point),
+      dishes: [],
+    };
+    candidate.dishes.push(dish);
+    byRestaurant.set(restaurant.id, candidate);
+  }
+
+  // Filters run one at a time, so an empty result can name the one that emptied it.
+  const stages: { filter: SearchFilter; message: string; keep: (c: Candidate) => Dish[] }[] = [];
+  const stage = (filter: SearchFilter, message: string, keep: (c: Candidate) => Dish[]) =>
+    stages.push({ filter, message, keep });
+  const without = (candidate: Candidate, code: Block["code"]) =>
+    candidate.dishes.filter((dish) => !dishBlocks(rules, dish).some((b) => b.code === code));
+
+  const { cuisine, query, min_rating, min_spice, max_spice, max_price, max_eta_minutes } = filters;
+  if (cuisine) {
+    stage("cuisine", `No ${cuisine} restaurant delivers in ${rules.city}.`, (c) =>
+      containsWords(c.restaurant.cuisine, cuisine) ? c.dishes : [],
+    );
+  }
+  if (query) {
+    stage("query", `Nothing in ${rules.city} matches "${query}".`, (c) =>
+      containsWords(c.restaurant.name, query)
+        ? c.dishes
+        : c.dishes.filter((d) => containsWords(`${c.restaurant.cuisine} ${d.name}`, query)),
+    );
+  }
+  if (!filters.include_closed) {
+    stage("open", "Every matching restaurant is closed right now.", (c) =>
+      restaurantBlocks(rules, c.restaurant, now, settings).length === 0 ? c.dishes : [],
+    );
+  }
+  if (min_rating !== undefined) {
+    stage("min_rating", `No matching restaurant is rated ${min_rating} or higher.`, (c) =>
+      c.restaurant.rating >= min_rating ? c.dishes : [],
+    );
+  }
+  stage("diet", `No matching dish suits a ${rules.diets.join(" and ")} diet.`, (c) =>
+    without(c, "DIET_CONFLICT"),
+  );
+  stage(
+    "allergens",
+    `Every matching dish contains ${[...rules.allergens, ...rules.unchecked].join(" or ")}.`,
+    (c) => without(c, "ALLERGEN_CONFLICT"),
+  );
+  if (min_spice !== undefined || max_spice !== undefined) {
+    stage("spice", "No matching dish is in that spice range.", (c) =>
+      c.dishes.filter(
+        (d) => d.spiceLevel >= (min_spice ?? 0) && d.spiceLevel <= (max_spice ?? 5),
+      ),
+    );
+  }
+  if (max_price !== undefined) {
+    stage("max_price", `No matching dish costs ₹${max_price} or less.`, (c) =>
+      c.dishes.filter((d) => d.price <= max_price),
+    );
+  }
+  if (max_eta_minutes !== undefined) {
+    stage(
+      "max_eta_minutes",
+      `No matching dish can arrive within ${max_eta_minutes} minutes.`,
+      (c) => c.dishes.filter((d) => d.prepMinutes + c.travel <= max_eta_minutes),
+    );
+  }
+
+  let candidates = [...byRestaurant.values()];
+  let noMatch: SearchData["no_match"] = null;
+  for (const { filter, message, keep } of stages) {
+    candidates = candidates
+      .map((c) => ({ ...c, dishes: keep(c) }))
+      .filter((c) => c.dishes.length > 0);
+    if (candidates.length === 0) {
+      noMatch = { filter, message };
+      break;
+    }
+  }
+
+  // The quickest matching dish sets a restaurant's ETA (D3).
+  const eta = (c: Candidate) => c.travel + Math.min(...c.dishes.map((d) => d.prepMinutes));
+  const restaurantKey = {
+    rating: (c: Candidate) => -c.restaurant.rating,
+    eta,
+    price: (c: Candidate) => Math.min(...c.dishes.map((d) => d.price)),
+  }[filters.sort];
+  const dishKey = {
+    rating: (d: Dish) => -d.rating,
+    eta: (d: Dish) => d.prepMinutes,
+    price: (d: Dish) => d.price,
+  }[filters.sort];
+  candidates.sort(
+    (a, b) =>
+      restaurantKey(a) - restaurantKey(b) ||
+      eta(a) - eta(b) ||
+      a.restaurant.id.localeCompare(b.restaurant.id),
+  );
+
+  return ok({
+    city: rules.city,
+    total_restaurants: candidates.length,
+    restaurants: candidates.slice(0, filters.limit).map((c) => ({
+      ...restaurantView(c.restaurant, restaurantBlocks(rules, c.restaurant, now, settings)),
+      eta_minutes: eta(c),
+      matching_dishes: c.dishes.length,
+      dishes: [...c.dishes]
+        .sort((a, b) => dishKey(a) - dishKey(b) || a.price - b.price || a.id.localeCompare(b.id))
+        .slice(0, DISHES_PER_RESTAURANT)
+        .map((dish) => dishView(dish, c.travel)),
+    })),
+    no_match: noMatch,
+    unchecked_allergens: rules.unchecked,
+  });
+}
+
+export interface MenuData {
+  restaurant: RestaurantView;
+  items: DishView[];
+  blocked: (DishView & { reasons: Block[] })[];
+  unchecked_allergens: string[];
+}
+
+/** Any restaurant's menu can be read (D7). Ordering from it is checked separately. */
+export async function getMenu(ctx: CommerceContext, input: MenuInput): Promise<Result<MenuData>> {
+  const parsed = parseInput(menuInput, input);
+  if (!parsed.ok) return parsed;
+  const loaded = await loadProfile(ctx.db, ctx.user.id);
+  if (!loaded.ok) return loaded;
+  const restaurant = await findRestaurant(ctx.db, parsed.data.restaurant_id);
+  if (!restaurant) return refuse("NOT_FOUND", "No such restaurant.");
+
+  const profile = loaded.data;
+  const rules = buildRules(profile, parsed.data);
+  const travel =
+    restaurant.city === rules.city ? travelMinutes(restaurant, deliveryPoint(profile)) : null;
+  const rows = await ctx.db
+    .select()
+    .from(dishes)
+    .where(eq(dishes.restaurantId, restaurant.id))
+    .orderBy(dishes.id);
+
+  const items: DishView[] = [];
+  const blocked: MenuData["blocked"] = [];
+  for (const dish of rows) {
+    const reasons = dishBlocks(rules, dish);
+    if (reasons.length === 0) items.push(dishView(dish, travel));
+    else blocked.push({ ...dishView(dish, travel), reasons });
+  }
+  const now = ctx.now ?? new Date();
+  const blocks = restaurantBlocks(rules, restaurant, now, resolveSettings(ctx.settings));
+  return ok({
+    restaurant: restaurantView(restaurant, blocks),
+    items,
+    blocked,
+    unchecked_allergens: rules.unchecked,
+  });
+}

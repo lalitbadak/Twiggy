@@ -163,6 +163,25 @@ describe("normalizeAllergens", () => {
     expect(normalizeAllergens([word])).toEqual(expected);
   });
 
+  it.each([
+    ["peanut allergy", ["peanut"]],
+    ["gluten free", ["gluten"]],
+    ["allergic to peanuts!", ["peanut"]],
+    ["lactose intolerant", ["dairy"]],
+    ["tree nut allergy", ["tree_nut"]],
+    ["severe nut allergy", ["peanut", "tree_nut"]],
+    ["shell fish allergy", ["shellfish"]],
+    ["peanut and sesame", ["peanut"]],
+    ["eggs, soy and wheat", ["egg", "soy", "gluten"]],
+  ])("keeps %j and adds the allergens named in it", (phrase, found) => {
+    expect(normalizeAllergens([phrase])).toEqual([phrase, ...found]);
+  });
+
+  it("finds allergens only as whole words", () => {
+    const words = ["eggplant", "coconut", "nutmeg", "butternut squash"];
+    expect(normalizeAllergens(words)).toEqual(words);
+  });
+
   it("keeps unknown words as typed and merges repeats", () => {
     expect(normalizeAllergens(["pine-apple", "Peanut", "peanuts"])).toEqual([
       "pine-apple",

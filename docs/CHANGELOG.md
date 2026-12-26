@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-26: Step 3a
+
+- Added the commerce engine in `lib/commerce/` (`types.ts`, `delivery.ts`, `safety.ts`, `search.ts`, `cart.ts`, `orders.ts`): search and menus, cart, preview and place, tracking and cancel.
+- Added `tests/commerce-search`, `commerce-cart`, `commerce-orders` and `commerce-lifecycle`, and `tests/helpers/commerce.ts`.
+- Added `ENFORCE_OPENING_HOURS` and `SIM_SPEED` to `.env.example`.
+- Allergens named inside an unrecognised entry, such as "peanut allergy", are now blocked (P26), with tests in `tests/eval-token.test.ts` and `commerce-cart.test.ts`.
+- Recorded D1 to D7, P24 to P26, OS4, OS5 and OS6 in `docs/SPEC.md`, and removed the Step 3 rows from "To be defined".
+- No migration or new package. No REST routes or MCP tools yet.
+- `typecheck`, `lint`, `test` (160 passed) and `build` all passed.
+- Tested on PGlite only, which has one connection. Row locking has not been exercised on a real Postgres server.
+- Committed, not pushed.
+
 ## 2026-12-26: Step 2a
 
 - Added `lib/auth/` (scrypt passwords, hashed tokens, session cookie and MCP bearer checks, rate limits, signup, login, logout, profile, MCP token and eval token handlers), `lib/commerce/allergens.ts` and `lib/commerce/cities.ts`.

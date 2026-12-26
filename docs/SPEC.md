@@ -177,10 +177,23 @@ From the CSV files and `intents.json`.
 | P19 | A signed-up user creates an MCP token with `POST /api/auth/mcp-token` (shown once) and revokes all of theirs with `DELETE`. |
 | P20 | Allergen synonyms: nuts = `peanut` + `tree_nut`; groundnut = `peanut`; almond, cashew, walnut, pistachio = `tree_nut`; milk, lactose = `dairy`; wheat = `gluten`; soya = `soy`; eggs = `egg`; prawn, shrimp, crab, lobster = `shellfish`; seafood = `shellfish` + `fish`. Unknown words are kept on eval profiles, never dropped. The web profile refuses them. |
 | P21 | Plural and spaced allergen words map like their singular, for example "peanuts", "tree nuts", "prawns", "cashews" and "nut". Hyphens, underscores and repeated spaces read as one space. Each word is listed, and no final "s" is stripped. |
-| P22 | A profile may declare `fish`, and "seafood" means `shellfish` + `fish`. No dish is tagged `fish`, so the Step 3 engine must treat every dish whose name starts with "Fish Fry" as containing `fish`. That guard is not built yet. |
+| P22 | A profile may declare `fish`, and "seafood" means `shellfish` + `fish`. No dish is tagged `fish`, so the engine treats every dish whose name starts with "Fish Fry" as containing `fish`. |
 | P23 | Login is also limited to 50 failed attempts per 15 minutes per IP, across all emails. Successful and already blocked attempts don't count. |
 | OS2 | Tokens start with `twg_`. |
 | OS3 | "Bangalore" means Bengaluru and "Bombay" means Mumbai. |
+| D1 | A user with no coordinates is delivered to the centre of their city's restaurants: Bengaluru 12.9680, 77.5871; Mumbai 19.0590, 72.8782; Delhi 28.6225, 77.2146; Hyderabad 17.3892, 78.4804; Chennai 13.0689, 80.2747; Pune 18.5116, 73.8745. |
+| D2 | Travel is straight-line at 20 km/h, rounded up to whole minutes. The speed is an assumption. |
+| D3 | A dish's ETA is prep + travel. A restaurant's ETA in search is that of its quickest matching dish. |
+| D4 | veg = `veg_type` veg. jain = `jain_friendly`. eggetarian = veg or egg. nonveg = everything. |
+| D5 | A confirmation lasts 10 minutes. Above ₹2,000, `place_order` needs `confirm_large_order`. `ENFORCE_OPENING_HOURS` defaults to false, so only `is_open` applies unless it is true. |
+| D6 | An order is accepted at 1 minute, preparing at 2, out for delivery at the longest prep, and delivered after the travel time. |
+| D7 | Any menu can be read. A closed or other-city restaurant is marked not orderable, and the cart refuses it. |
+| P24 | An allergen with no dish data blocks dishes whose name contains the word. Otherwise adding, increasing and previewing need `accept_unchecked_allergens`, and `place_order` refuses any such word that was not accepted at preview. Search and menu warn. |
+| P25 | Add and preview accept `exclude_allergens`. The confirmation keeps them and `place_order` re-checks them. |
+| P26 | An unrecognised entry that names an allergen also blocks it: "peanut allergy" blocks `peanut` and "gluten free" blocks `gluten`. Two-word names are tried first, so "tree nut allergy" blocks only `tree_nut`. The entry itself is kept and still counts as having no dish data (P24). It can block more than was meant, which is the safe side. |
+| OS4 | `SIM_SPEED` (default 1) speeds up the order timeline for demos. It shortens the cancel window too, and leaves the quoted ETA unchanged. |
+| OS5 | `track_order` with no id returns the latest order. |
+| OS6 | An empty search names the filter that removed the last candidate. |
 
 ### P8: not locked until verified
 
@@ -212,11 +225,6 @@ Ask when the step starts. Do not invent.
 
 | Step | Item |
 |---|---|
-| 3 | City default coordinates and travel speed |
-| 3 | ETA used by restaurant search |
-| 3 | Exact diet-to-dish mapping for the four diets |
-| 3 | Confirmation expiry, and the name of the above-₹2,000 flag |
-| 3 | Simulator stage durations |
 | 4 | The Zero-Action Genie guard rule |
 | 4 | Names of the optional extension tools |
 | 5 | The 6 routes |
