@@ -1,1 +1,70 @@
 @import "tailwindcss";
+
+/* Warm charcoal with amber and coral. No white pages and no green. */
+@theme {
+  --color-char: #141110;
+  --color-surface: #1d1917;
+  --color-raised: #272220;
+  --color-line: #3d3430;
+  --color-cream: #f5eee6;
+  --color-muted: #b4a69a;
+  --color-amber: #f2aa3c;
+  --color-coral: #ff7f61;
+  --font-display: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(70rem 36rem at 0% -8%, rgb(242 170 60 / 0.11), transparent 70%),
+      radial-gradient(56rem 32rem at 100% 0%, rgb(255 127 97 / 0.09), transparent 70%),
+      var(--color-char);
+    background-attachment: fixed;
+    color: var(--color-cream);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+  }
+}
+
+@utility btn {
+  @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2
+    text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line bg-surface p-5;
+  }
+  .btn-primary {
+    @apply btn bg-amber text-char hover:bg-coral;
+  }
+  .btn-ghost {
+    @apply btn border border-line text-cream hover:border-amber hover:text-amber;
+  }
+  .field {
+    @apply w-full rounded-xl border border-line bg-char px-3 py-2 text-sm text-cream
+      placeholder:text-muted/70 focus:border-amber focus:outline-none;
+  }
+  .label {
+    @apply mb-1 block text-xs font-medium tracking-wide text-muted uppercase;
+  }
+  .tag {
+    @apply inline-block rounded-full border border-line px-2 py-0.5 text-[11px] text-muted;
+  }
+  .problem {
+    @apply rounded-xl border border-coral/40 bg-coral/10 px-3 py-2 text-sm text-coral;
+  }
+}

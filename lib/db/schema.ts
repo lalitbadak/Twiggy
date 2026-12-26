@@ -77,8 +77,8 @@ export const genieState = pgTable("genie_state", {
   chatId: text("chat_id").notNull(),
   turnId: text("turn_id").notNull(), // only the latest turn may write
   pending: jsonb("pending"), // the offer a "yes" would accept, or null
-  shown: jsonb("shown").notNull().default(sql`'[]'::jsonb`),
-  budgets: jsonb("budgets").notNull().default(sql`'[]'::jsonb`), // stated, by chat (P35) // dishes named in the last reply
+  shown: jsonb("shown").notNull().default(sql`'[]'::jsonb`), // dishes named in the last reply
+  budgets: jsonb("budgets").notNull().default(sql`'[]'::jsonb`), // stated, by chat (P35)
   updatedAt: at("updated_at").notNull().defaultNow(),
 });
 

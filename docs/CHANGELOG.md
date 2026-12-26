@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-26: Step 5b
+
+- Added the web app (P33): `/`, `/login`, `/profile`, `/restaurants`, `/restaurants/[id]` and `/orders` in `app/`, with `components/` and `lib/web/`. A dark charcoal design with amber and coral accents and no web fonts. The placeholder `app/page.tsx` is gone.
+- The Safety Strip is filled from the profile on every screen. Carts and orders are fetched again after each Genie tool call, and every 5 s while the tab is visible.
+- `/` streams from `/api/genie` and sends only the text of the latest 21 messages. Its Confirm button places the previewed order through the REST API, with a second press above ₹2,000.
+- Menus fold away blocked dishes with the reason for each. No page shows `restaurants.description`.
+- Added Playwright end-to-end tests (`playwright.config.ts`, `e2e/`) and the `start` and `test:e2e` scripts. No new package.
+- Applied migration `0002` to Neon: `genie_state.budgets` exists, 11 tables, catalog counts unchanged.
+- `typecheck`, `lint`, `test` (505 passed), `build` and the end-to-end suite (13 passed) all passed.
+- The end-to-end run uses the built app on Neon with one temporary user, and removes its rows afterwards. Genie's replies are stubbed in the browser, and the stub makes its changes through the real API. The server gets a blank model key.
+- Genie has still not run against a real model. Its tools have not run through `/api/genie` against Neon.
+- `npm test` fails in all files when the shell's path starts with a lowercase `c:\`, and passes from `C:\`.
+- Fixed before commit: a preview that could no longer be used came back when the same dish was added again, and the nav and Safety Strip were cut off on a 390 px screen.
+- Committed, not pushed.
+
 ## 2026-12-26: Step 5a
 
 - Added Genie's backend: `POST /api/genie` (`app/api/genie/route.ts`) and `lib/genie/` (route checks, streaming reply, Zero-Action guard, the reading of the user's message, state, prompt, OpenRouter model).

@@ -278,7 +278,7 @@ The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `R
 
 The guard reads words, not meaning, and leans to asking: an unusual phrasing costs the user one extra yes.
 
-### Web app (P33, not built yet)
+### Web app (P33)
 
 | Route | What it holds |
 |---|---|
