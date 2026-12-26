@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-26: Step 2a
+
+- Added `lib/auth/` (scrypt passwords, hashed tokens, session cookie and MCP bearer checks, rate limits, signup, login, logout, profile, MCP token and eval token handlers), `lib/commerce/allergens.ts` and `lib/commerce/cities.ts`.
+- Added routes `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/mcp-token`, `/api/profile` and `/api/eval/token`.
+- Added plural and spaced allergen words (P21), `fish` as a profile allergen (P22) and a 50 per 15 minutes per IP cap on failed logins (P23).
+- Added 61 tests in `tests/password.test.ts`, `tokens.test.ts`, `auth-routes.test.ts` and `eval-token.test.ts`.
+- Recorded P18 to P23, OS2 (`twg_` prefix) and OS3 (city aliases) in `docs/SPEC.md`, and that eval `allergens` is optional.
+- `typecheck`, `lint`, `test` (66 passed) and `build` all passed.
+- Tests call the handlers directly on PGlite. The route files and `getDb()` have not served a request against a real Postgres server.
+- `profile_completed` is set here. Enforcing it comes with the Step 3 engine.
+- The P22 "Fish Fry" dish-name guard is not built. It comes with the Step 3 engine.
+- Committed, not pushed.
+
 ## 2026-12-26: Step 1a
 
 - Added the Drizzle schema (10 tables), the first migration, the database client, catalog seed logic and command, a PGlite test helper and 5 seed tests.

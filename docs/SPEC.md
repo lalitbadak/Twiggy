@@ -166,13 +166,21 @@ From the CSV files and `intents.json`.
 | P10 | Order status comes from timestamps. `cancel_order` is allowed in PLACED, ACCEPTED and PREPARING, and locked from OUT_FOR_DELIVERY. |
 | P11 | The eval token endpoint has input validation, a rate limit and token expiry. |
 | P12 | Keep an eval failure log (failure, cause, fix) in [CHANGELOG.md](CHANGELOG.md). |
-| P13 | Eval-token users get `profile_completed = true` using the P2 default city delivery point. Budget is optional. |
+| P13 | Eval-token users get `profile_completed = true` using the P2 default city delivery point. Budget is optional. `allergens` is optional too, and omitted means none. |
 | P14 | Test the handshake for both protocol versions: `server/discover` for new clients, `initialize` for older ones. |
 | P16 | A cart holds dishes from one restaurant. Adding a dish from another is refused with a clear message. |
 | P17 | `place_order` re-runs the closed, diet and allergen checks. |
 | Q1 | A signed-up user's address is saved as text. Delivery uses the city's default point, with no geocoding. |
 | Q2 | Eval tokens are limited to 60 per hour per IP. Eval tokens and sessions expire after 7 days. |
 | OS1 | A cart line holds 1 to 50 of a dish, enforced by a database check. |
+| P18 | Signup is limited to 10 attempts per hour per IP. Login is limited to 10 failed attempts per 15 minutes per IP and email. |
+| P19 | A signed-up user creates an MCP token with `POST /api/auth/mcp-token` (shown once) and revokes all of theirs with `DELETE`. |
+| P20 | Allergen synonyms: nuts = `peanut` + `tree_nut`; groundnut = `peanut`; almond, cashew, walnut, pistachio = `tree_nut`; milk, lactose = `dairy`; wheat = `gluten`; soya = `soy`; eggs = `egg`; prawn, shrimp, crab, lobster = `shellfish`; seafood = `shellfish` + `fish`. Unknown words are kept on eval profiles, never dropped. The web profile refuses them. |
+| P21 | Plural and spaced allergen words map like their singular, for example "peanuts", "tree nuts", "prawns", "cashews" and "nut". Hyphens, underscores and repeated spaces read as one space. Each word is listed, and no final "s" is stripped. |
+| P22 | A profile may declare `fish`, and "seafood" means `shellfish` + `fish`. No dish is tagged `fish`, so the Step 3 engine must treat every dish whose name starts with "Fish Fry" as containing `fish`. That guard is not built yet. |
+| P23 | Login is also limited to 50 failed attempts per 15 minutes per IP, across all emails. Successful and already blocked attempts don't count. |
+| OS2 | Tokens start with `twg_`. |
+| OS3 | "Bangalore" means Bengaluru and "Bombay" means Mumbai. |
 
 ### P8: not locked until verified
 
