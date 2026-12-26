@@ -194,6 +194,40 @@ From the CSV files and `intents.json`.
 | OS4 | `SIM_SPEED` (default 1) speeds up the order timeline for demos. It shortens the cancel window too, and leaves the quoted ETA unchanged. |
 | OS5 | `track_order` with no id returns the latest order. |
 | OS6 | An empty search names the filter that removed the last candidate. |
+| P27 | The commerce REST routes also accept a bearer MCP token. Profile and token routes stay cookie-only. |
+| OS7 | Every API error is `{ "error", "code", "details"? }`. |
+| OS8 | Every response from an API route handler has a server-made `X-Request-Id`. A 500 is logged under it, without params, headers, cookies, query strings or bodies. |
+
+### REST API
+
+A thin layer over `lib/commerce/`. Sign-in is the session cookie or a bearer MCP token (P27), and the user comes only from it. `POST` and `PATCH` need an `application/json` object. A path id overrides a body id. Lists in a query string are comma-separated or repeated. Every response is `Cache-Control: no-store`.
+
+| Route | Engine function | Success |
+|---|---|---|
+| `GET /api/restaurants` | `searchRestaurants` | 200 |
+| `GET /api/restaurants/[id]/menu` | `getMenu` | 200 |
+| `GET /api/cart` | `getCart` | 200 |
+| `DELETE /api/cart` | `clearCart` | 200 |
+| `POST /api/cart/items` | `addItem` | 200 |
+| `PATCH /api/cart/items/[dishId]` | `setQuantity` | 200 |
+| `DELETE /api/cart/items/[dishId]` | `removeItem` | 200 |
+| `POST /api/orders/preview` | `previewOrder` | 200 |
+| `POST /api/orders` | `placeOrder` | 201 |
+| `GET /api/orders` | `listOrders` (`limit` 10, at most 50) | 200 |
+| `GET /api/orders/[id]` | `trackOrder` | 200 |
+| `POST /api/orders/[id]/cancel` | `cancelOrder` | 200 |
+
+| Status | Codes |
+|---|---|
+| 400 | `INVALID_INPUT` |
+| 401 | `UNAUTHORIZED` |
+| 403 | `PROFILE_INCOMPLETE` |
+| 404 | `NOT_FOUND`, `NOT_IN_CART` |
+| 409 | `DIFFERENT_RESTAURANT`, `EMPTY_CART`, `CART_CHANGED`, `DELIVERY_CHANGED`, `PRICE_CHANGED`, `CONFIRMATION_USED`, `CONFIRMATION_EXPIRED`, `TOO_LATE_TO_CANCEL`, `ALREADY_CANCELLED` |
+| 422 | `OTHER_CITY`, `RESTAURANT_CLOSED`, `OUTSIDE_OPENING_HOURS`, `DIET_CONFLICT`, `ALLERGEN_CONFLICT`, `UNCHECKED_ALLERGENS`, `QUANTITY_LIMIT`, `OVER_BUDGET`, `LARGE_ORDER_NOT_CONFIRMED` |
+| 500 | `INTERNAL` |
+
+The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `RATE_LIMITED` (429).
 
 ### P8: not locked until verified
 

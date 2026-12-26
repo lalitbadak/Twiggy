@@ -48,10 +48,11 @@ const profile = (user: User) => ({
 });
 
 export async function signup(db: Db, request: Request, now = new Date()) {
-  if (!isJsonRequest(request)) return failure(400, "Send a JSON body.");
+  if (!isJsonRequest(request)) return failure(400, "INVALID_INPUT", "Send a JSON body.");
   const body = signupBody.safeParse(await readJson(request));
   if (!body.success) {
-    return failure(400, "Enter a valid email and a password of 8 to 128 characters.");
+    const rule = "Enter a valid email and a password of 8 to 128 characters.";
+    return failure(400, "INVALID_INPUT", rule);
   }
   const attempt = await consume(db, LIMITS.signup, clientIp(request), now);
   if (!attempt.allowed) return tooMany(attempt.retryAfterSeconds);
@@ -66,16 +67,16 @@ export async function signup(db: Db, request: Request, now = new Date()) {
     if (!user) return null;
     return { user, session: await issueToken(tx, user.id, "session", now) };
   });
-  if (!created) return failure(409, "That email is already registered.");
+  if (!created) return failure(409, "EMAIL_TAKEN", "That email is already registered.");
   return json({ user: account(created.user) }, 201, {
     "Set-Cookie": sessionCookie(created.session.token),
   });
 }
 
 export async function login(db: Db, request: Request, now = new Date()) {
-  if (!isJsonRequest(request)) return failure(400, "Send a JSON body.");
+  if (!isJsonRequest(request)) return failure(400, "INVALID_INPUT", "Send a JSON body.");
   const body = loginBody.safeParse(await readJson(request));
-  if (!body.success) return failure(400, "Enter your email and password.");
+  if (!body.success) return failure(400, "INVALID_INPUT", "Enter your email and password.");
 
   // Count the attempt first, so parallel guesses can't slip past, then give it back on success.
   // One limit covers the address across all emails, the other this address and email.
@@ -93,7 +94,9 @@ export async function login(db: Db, request: Request, now = new Date()) {
   const matches = user?.passwordHash
     ? await verifyPassword(body.data.password, user.passwordHash)
     : await verifyAgainstNothing(body.data.password);
-  if (!user || !matches) return failure(401, "Wrong email or password.");
+  if (!user || !matches) {
+    return failure(401, "INVALID_CREDENTIALS", "Wrong email or password.");
+  }
 
   await fromIp.refund();
   await forEmail.refund();
@@ -109,24 +112,25 @@ export async function logout(db: Db, request: Request, now = new Date()) {
 
 export async function getProfile(db: Db, request: Request, now = new Date()) {
   const user = await userFromSession(db, request, now);
-  if (!user) return failure(401, "Sign in first.");
+  if (!user) return failure(401, "UNAUTHORIZED", "Sign in first.");
   return json(profile(user));
 }
 
 export async function updateProfile(db: Db, request: Request, now = new Date()) {
   const user = await userFromSession(db, request, now);
-  if (!user) return failure(401, "Sign in first.");
-  if (!isJsonRequest(request)) return failure(400, "Send a JSON body.");
+  if (!user) return failure(401, "UNAUTHORIZED", "Sign in first.");
+  if (!isJsonRequest(request)) return failure(400, "INVALID_INPUT", "Send a JSON body.");
   const body = profileBody.safeParse(await readJson(request));
-  if (!body.success) return failure(400, describeIssues(body.error));
+  if (!body.success) return failure(400, "INVALID_INPUT", describeIssues(body.error));
 
   const city = canonicalCity(body.data.city);
-  if (!city) return failure(400, `city must be one of: ${CITIES.join(", ")}.`);
+  if (!city) return failure(400, "INVALID_INPUT", `city must be one of: ${CITIES.join(", ")}.`);
   const allergens = normalizeAllergens(body.data.allergens);
   const unknown = allergens.filter((allergen) => !isKnownAllergen(allergen));
   if (unknown.length > 0) {
     return failure(
       400,
+      "INVALID_INPUT",
       `Unknown allergen: ${unknown.join(", ")}. Choose from: ${ALLERGENS.join(", ")}.`,
     );
   }
@@ -142,14 +146,14 @@ export async function updateProfile(db: Db, request: Request, now = new Date()) 
 /** A signed-up user's token for connecting an MCP client. Shown once. */
 export async function createMcpToken(db: Db, request: Request, now = new Date()) {
   const user = await userFromSession(db, request, now);
-  if (!user) return failure(401, "Sign in first.");
+  if (!user) return failure(401, "UNAUTHORIZED", "Sign in first.");
   const { token, expiresAt } = await issueToken(db, user.id, "mcp", now);
   return json({ token, expiresAt: expiresAt.toISOString() }, 201);
 }
 
 export async function revokeMcpTokens(db: Db, request: Request, now = new Date()) {
   const user = await userFromSession(db, request, now);
-  if (!user) return failure(401, "Sign in first.");
+  if (!user) return failure(401, "UNAUTHORIZED", "Sign in first.");
   await revokeAllTokens(db, user.id, "mcp", now);
   return empty();
 }

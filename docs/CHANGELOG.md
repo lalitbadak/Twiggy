@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-26: Step 3b
+
+- Added the REST layer: `lib/api/respond.ts`, `lib/api/commerce.ts` and 9 route files for restaurants, menus, cart and orders, with `listOrders` in the engine.
+- Commerce routes accept the session cookie or a bearer MCP token (P27).
+- Auth and eval token errors now carry a `code` (OS7). Every API route handler adds `X-Request-Id` and logs 500s under it (OS8), so the 6 earlier route files changed too.
+- Query values are kept out of the error log: database errors carry them in the message, and the stack repeats the message. Both are covered by tests.
+- Added `tests/api-restaurants`, `api-cart` and `api-orders` (55 tests).
+- Recorded P27, OS7, OS8 and the route and status tables in `docs/SPEC.md`.
+- No migration or new package. No MCP tools yet.
+- `typecheck`, `lint`, `test` (215 passed) and `build` all passed.
+- Smoke check on the built app with an unreachable database: all 16 protected routes answered signed-out requests with 401, `no-store` and a request id, and a request with a made-up cookie answered 500 with no query values in the log. The framework's own 405 responses carry neither header.
+- No successful signed-in request has gone through a running server, since no real Postgres is connected. Tests use PGlite.
+- Committed, not pushed.
+
 ## 2026-12-26: Step 3a
 
 - Added the commerce engine in `lib/commerce/` (`types.ts`, `delivery.ts`, `safety.ts`, `search.ts`, `cart.ts`, `orders.ts`): search and menus, cart, preview and place, tracking and cancel.

@@ -152,6 +152,8 @@ export const trackInput = z.object({ order_id: recordId.optional() }); // none =
 
 export const cancelInput = z.object({ order_id: recordId });
 
+export const listOrdersInput = z.object({ limit: z.int().min(1).max(50).default(10) });
+
 export type SearchInput = z.input<typeof searchInput>;
 export type MenuInput = z.input<typeof menuInput>;
 export type AddItemInput = z.input<typeof addItemInput>;
@@ -161,3 +163,4 @@ export type PreviewInput = z.input<typeof previewInput>;
 export type PlaceInput = z.input<typeof placeInput>;
 export type TrackInput = z.input<typeof trackInput>;
 export type CancelInput = z.input<typeof cancelInput>;
+export type ListOrdersInput = z.input<typeof listOrdersInput>;

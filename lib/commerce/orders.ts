@@ -1,7 +1,13 @@
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db";
-import { orderConfirmations, orderItems, orders, type OrderSnapshot } from "../db/schema";
+import {
+  orderConfirmations,
+  orderItems,
+  orders,
+  restaurants,
+  type OrderSnapshot,
+} from "../db/schema";
 import { emptyCart, loadCart, lockCart } from "./cart";
 import {
   deliveryPoint,
@@ -18,6 +24,7 @@ import {
   refuseBlocks,
   refuseUnchecked,
   restaurantBlocks,
+  restaurantColumns,
   type Dish,
   type Restaurant,
   type Rules,
@@ -25,6 +32,7 @@ import {
 import {
   atomically,
   cancelInput,
+  listOrdersInput,
   ok,
   parseInput,
   placeInput,
@@ -33,6 +41,7 @@ import {
   trackInput,
   type CancelInput,
   type CommerceContext,
+  type ListOrdersInput,
   type PlaceInput,
   type PreviewInput,
   type Refusal,
@@ -371,6 +380,49 @@ export async function trackOrder(
     .limit(1);
   if (!order) return unknown();
   return ok(await viewOf(ctx.db, order, ctx.now ?? new Date()));
+}
+
+/** The user's recent orders, newest first. Three queries, however many orders there are. */
+export async function listOrders(
+  ctx: CommerceContext,
+  input: ListOrdersInput = {},
+): Promise<Result<{ orders: OrderView[] }>> {
+  const parsed = parseInput(listOrdersInput, input);
+  if (!parsed.ok) return parsed;
+  const loaded = await loadProfile(ctx.db, ctx.user.id);
+  if (!loaded.ok) return loaded;
+
+  const found = await ctx.db
+    .select()
+    .from(orders)
+    .where(eq(orders.userId, ctx.user.id))
+    .orderBy(desc(orders.placedAt), desc(orders.id))
+    .limit(parsed.data.limit);
+  if (found.length === 0) return ok({ orders: [] });
+
+  const orderIds = found.map((order) => order.id);
+  const items = await ctx.db
+    .select()
+    .from(orderItems)
+    .where(inArray(orderItems.orderId, orderIds))
+    .orderBy(orderItems.dishId);
+  const places = await ctx.db
+    .select(restaurantColumns)
+    .from(restaurants)
+    .where(inArray(restaurants.id, [...new Set(found.map((order) => order.restaurantId))]));
+  const names = new Map(places.map((place) => [place.id, place.name]));
+
+  const now = ctx.now ?? new Date();
+  return ok({
+    orders: found.map((order) =>
+      orderView(
+        order,
+        names.get(order.restaurantId) ?? order.restaurantId,
+        items.filter((item) => item.orderId === order.id),
+        now,
+      ),
+    ),
+  });
 }
 
 export async function cancelOrder(

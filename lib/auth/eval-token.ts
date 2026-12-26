@@ -18,9 +18,9 @@ const evalBody = z.object({
 /** Creates a separate user for one test run and returns its MCP bearer token. */
 export async function createEvalToken(db: Db, request: Request, now = new Date()) {
   const body = evalBody.safeParse(await readJson(request));
-  if (!body.success) return failure(400, describeIssues(body.error));
+  if (!body.success) return failure(400, "INVALID_INPUT", describeIssues(body.error));
   const city = canonicalCity(body.data.city);
-  if (!city) return failure(400, `city must be one of: ${CITIES.join(", ")}.`);
+  if (!city) return failure(400, "INVALID_INPUT", `city must be one of: ${CITIES.join(", ")}.`);
 
   // Only valid requests count toward the limit.
   const attempt = await consume(db, LIMITS.evalToken, clientIp(request), now);
