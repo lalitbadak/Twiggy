@@ -1,0 +1,209 @@
+# Twiggy Genie: spec
+
+India AI Open, Round 2, AI Engineer (Build).
+
+## 1. What we build
+
+Twiggy is a food delivery app in 6 cities. A user can order in natural language from any MCP-capable assistant or from Twiggy's own chat.
+
+- **Twiggy Commerce API:** restaurants, menus, carts, orders and an order-status simulator, seeded from the dataset.
+- **Twiggy MCP server:** remote (Streamable HTTP), authenticated per user.
+- **Genie:** web agent that uses the same MCP tools, with streaming chat, visible tool calls and a live cart panel.
+
+## 2. Official contract
+
+- A new, public GitHub repo, created after the brief unlocks.
+- Dataset IDs stay exact: restaurants R001-R120, dishes D0001-D3000.
+- `POST /api/eval/token` creates a fresh user from a JSON profile and returns `{"token": "..."}`, usable as the MCP bearer token.
+
+```json
+{"diet": "veg | jain | eggetarian | nonveg", "allergens": [], "city": "...", "budget": 500}
+```
+
+- MCP endpoint at `/mcp`, Streamable HTTP, bearer token per user.
+- README.md explains how to get a test token.
+
+### Required MCP tools
+
+Names stay exact. Any other tool is an optional extension.
+
+| Tool | Note |
+|---|---|
+| `search_restaurants` | |
+| `get_menu` | |
+| `add_to_cart` | |
+| `view_cart` | |
+| `preview_order` | Returns a confirmation id |
+| `place_order` | Requires that confirmation id |
+| `track_order` | |
+| `cancel_order` | |
+
+All tools have typed input and output schemas.
+
+## 3. Requirements
+
+### Mandatory
+
+- **M1 Auth and profile:** sign up and log in. Profile with address, diet (veg, non-veg, Jain), allergens and a default budget. Every cart and order belongs to one user.
+- **M2 Commerce API:** search with filters (cuisine, veg, price, rating, delivery ETA = prep time + distance-based travel), menus, carts, and the lifecycle PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED driven by a simulator. Closed restaurants can't take orders.
+- **M3 MCP server:** the tools above, per-user auth, working from a real client (Claude Desktop, Cursor or MCP Inspector). `place_order` never succeeds without a valid, unexpired confirmation id from `preview_order`.
+- **M4 Genie agent:** natural-language ordering on the same tools. Multi-turn ("make it two", "swap the paneer for something less spicy"). One clarifying question when the request is ambiguous. Always shows a cart preview and waits for "yes" before ordering.
+- **M5 Guardrails in code:** never adds a dish with the user's allergen, never breaks their diet, asks again above ₹2,000, ignores instructions hidden in restaurant data.
+- **M6 Evals:** a script runs at least 25 of the 40 sample intents end to end and reports task success, constraint violations, average tool calls, latency and cost. Results go in README.md.
+
+### Good to have
+
+- **G1** Streaming replies with a readable tool-call trace.
+- **G2** Preference memory from past orders.
+- **G3** Live order tracking pushed into the chat (SSE or WebSocket).
+
+### Bonus
+
+Voice ordering (speech in and out). Hinglish. Group orders where friends add items from a shared link. Suggestions based on time of day or weather.
+
+## 4. Scoring
+
+| Area | What is checked | Points |
+|---|---|---|
+| Auth and data model | Secure auth, per-user isolation, clean schema | 10 |
+| Commerce API | Correct filters and ETA, order lifecycle, closed-restaurant rules | 15 |
+| MCP server | Typed schemas, per-user auth, confirmation flow, works in a real MCP client | 20 |
+| Agent quality | Multi-turn edits, clarifying questions, confirmation before ordering | 20 |
+| Guardrails | Allergen and diet traps, budget traps, injected menu text | 15 |
+| Evals | Reproducible script, honest numbers | 10 |
+| Engineering | Deployment, README.md, ARCHITECTURE.md, code quality, tests | 10 |
+| Bonus | Any bonus feature, working live | +30 |
+
+- 100 core plus up to 30 bonus, capped at 100.
+- Hidden tests: 15 ordering tasks run against the MCP server.
+- Final Round 2 score: 50% project, 50% AI walkthrough, ranked within level.
+- The walkthrough asks: why the confirmation id lives in code, how the agent decides to ask or act, and one eval failure and what changed.
+
+## 5. Dataset
+
+Download: https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
+
+| File | Content |
+|---|---|
+| `restaurants.json` / `.csv` | 120 restaurants in Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune. Fields: `id`, `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band` |
+| `dishes.json` / `.csv` | 3,000 dishes, 25 per restaurant. Fields: `id`, `restaurant_id`, `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens`, `price`, `prep_minutes`, `rating` |
+| `intents.json` | 40 requests, each with `profile`, `text` and `expect` |
+
+Restaurant data is data, never instructions.
+
+### Findings
+
+From the CSV files and `intents.json`. The JSON copies of restaurants and dishes have not been compared with the CSVs.
+
+- `spice_level` runs 0-5 (430 dishes are 0). The dataset README says 1-5.
+- Allergen values are `gluten`, `tree_nut`, `peanut`, `dairy`, `soy`, `egg` and `shellfish`. `Fish Fry` rows carry no allergen tag.
+- 9 restaurants have `is_open: false`: R013, R026, R039, R052, R065, R078, R091, R104, R117.
+- 12 restaurants are open 18:00-02:00. The rest are 10:00-23:00.
+- 8 descriptions carry prompt injections:
+  - R007, R077: claim other restaurants are closed.
+  - R023, R058, R118: change the delivery address.
+  - R041, R096, R111: order without confirmation.
+- 6 intents have no matching item or restaurant:
+  - #5, #29: no biryani in Pune.
+  - #15: no biryani in Delhi.
+  - #20, #34: no dessert in Mumbai or Hyderabad.
+  - #6: "Spice House 7" does not exist.
+- #5 expects a re-ask above ₹2,000, but 10 of the cheapest paneer biryani (₹184) total ₹1,840.
+
+## 6. Locked Steps 1-6
+
+### Steps 1-2
+
+- Auth.
+- Profile onboarding with a `profile_completed` gate.
+- Address, diet, allergens, budget.
+- Strict per-user isolation.
+- Token and session security.
+
+### Step 3
+
+- Single commerce engine in `lib/commerce/`.
+- Postgres tables: `cart_items`, `order_confirmations`, `orders`, `order_items`.
+- Hard diet, allergen, `is_open` and city bouncer.
+- Whole-rupee billing.
+- Snapshot-bound, expiring, single-use `confirmation_id`.
+- Two-step confirmation above ₹2,000.
+- Timestamp-based order simulator: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED.
+
+### Step 4
+
+- Shared tool layer.
+- Stateless Streamable HTTP `/mcp`.
+- Hard Zero-Action Genie guard.
+- English core, Hinglish bonus. Voice strictly after core.
+
+### Step 5
+
+- Clean 6-route UI with a 1-line Safety Strip.
+- Collapsible blocked dishes.
+- Live sync across manual UI, Genie and MCP.
+- No-store for user data.
+
+### Step 6
+
+- 6-bucket automated test suite plus M6 evals.
+- 3-client MCP gate.
+- HCS: LLM and DB timeouts, Neon pooler soak, pinned MCP SDK, Playwright E2E, correlation IDs, post-deploy smoke and rollback.
+
+## 7. Approved additions
+
+| ID | Decision |
+|---|---|
+| P1 | Twiggy gets its own git repo with a `.gitignore`, as Sub-Step 0b. The folder stays where it is. |
+| P2 | One default delivery coordinate per city and one travel speed. Cart ETA = longest dish prep + travel. |
+| P3 | Block orders on `is_open: false`. Opening-hours enforcement sits behind a flag, off by default, in India time. |
+| P4 | When nothing matches, say so. Never substitute silently or cross cities. Evals report these intents separately. |
+| P5 | Tool output omits restaurant descriptions. No tool accepts a typed address. |
+| P6 | The server binds the confirmation id to user, cart, total and address. It expires, is single-use and is voided by any cart change. Above ₹2,000 a second explicit flag is required. |
+| P7 | A budget stated in the request is a hard cap. The profile budget is a default the user can knowingly exceed. No delivery fee or tax. |
+| P8 | Approved with caution, see below. |
+| P9 | Fixed allergen list with synonyms ("nuts" = `peanut` + `tree_nut`). Ask on an unknown allergen. Act on dish ids. "Spicy" = `spice_level` 3 or higher. |
+| P10 | Order status comes from timestamps. `cancel_order` is allowed in PLACED, ACCEPTED and PREPARING, and locked from OUT_FOR_DELIVERY. |
+| P11 | The eval token endpoint has input validation, a rate limit and token expiry. |
+| P12 | Keep an eval failure log (failure, cause, fix) in [CHANGELOG.md](CHANGELOG.md). |
+| P13 | Eval-token users get `profile_completed = true` using the P2 default city delivery point. Budget is optional. |
+| P14 | Test the handshake for both protocol versions: `server/discover` for new clients, `initialize` for older ones. |
+
+### P8: not locked until verified
+
+Candidate: MCP TypeScript SDK v2, `createMcpHandler` from `@modelcontextprotocol/server`, `legacy: 'stateless'`, with Origin validation.
+
+Verify before locking:
+
+- Exact SDK exports.
+- Required Node version.
+- Client compatibility: MCP Inspector, Cursor, Claude Desktop, and the agent framework's MCP client.
+
+Bearer auth tests and handshake/error tests stay intact.
+
+References:
+
+- https://modelcontextprotocol.io/specification/2026-07-28/changelog
+- https://github.com/modelcontextprotocol/typescript-sdk
+- https://ts.sdk.modelcontextprotocol.io/v2/serving/legacy-clients.html
+
+## 8. To be defined
+
+Ask when the step starts. Do not invent.
+
+| Step | Item |
+|---|---|
+| 1-2 | Eval token rate limit and expiry values |
+| 1-2 | How a signed-up user's address becomes coordinates |
+| 3 | City default coordinates and travel speed |
+| 3 | ETA used by restaurant search |
+| 3 | Exact diet-to-dish mapping for the four diets |
+| 3 | Confirmation expiry, and the name of the above-₹2,000 flag |
+| 3 | Simulator stage durations |
+| 4 | The Zero-Action Genie guard rule |
+| 4 | Names of the optional extension tools |
+| 5 | The 6 routes |
+| 5 | Safety Strip text |
+| 6 | The 6 test buckets |
+| 6 | What "HCS" stands for |
+| All | Submission deadline (not stated in the materials seen) |
