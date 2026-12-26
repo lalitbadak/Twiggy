@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-26: Step 1a
+
+- Added the Drizzle schema (10 tables), the first migration, the database client, catalog seed logic and command, a PGlite test helper and 5 seed tests.
+- Recorded Q1, Q2, P16, P17 and the 50-per-line cart cap (OS1) in `docs/SPEC.md`. P16 and P17 are not implemented yet.
+- Added `**/*.mts` to `tsconfig.json`, and the `db:generate` and `db:seed` scripts.
+- `db:generate`, `typecheck`, `lint`, `test` (5 passed) and `build` all passed.
+- Tested on PGlite only. `getDb()` and `db:seed` have not run against a real Postgres server.
+- Committed, not pushed.
+
 ## 2026-12-26: Sub-Step 0g
 
 - Split the suggestion headings in `CLAUDE.md` and added `.gitattributes` (`data/** -text`).

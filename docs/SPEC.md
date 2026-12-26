@@ -168,6 +168,11 @@ From the CSV files and `intents.json`.
 | P12 | Keep an eval failure log (failure, cause, fix) in [CHANGELOG.md](CHANGELOG.md). |
 | P13 | Eval-token users get `profile_completed = true` using the P2 default city delivery point. Budget is optional. |
 | P14 | Test the handshake for both protocol versions: `server/discover` for new clients, `initialize` for older ones. |
+| P16 | A cart holds dishes from one restaurant. Adding a dish from another is refused with a clear message. |
+| P17 | `place_order` re-runs the closed, diet and allergen checks. |
+| Q1 | A signed-up user's address is saved as text. Delivery uses the city's default point, with no geocoding. |
+| Q2 | Eval tokens are limited to 60 per hour per IP. Eval tokens and sessions expire after 7 days. |
+| OS1 | A cart line holds 1 to 50 of a dish, enforced by a database check. |
 
 ### P8: not locked until verified
 
@@ -199,8 +204,6 @@ Ask when the step starts. Do not invent.
 
 | Step | Item |
 |---|---|
-| 1-2 | Eval token rate limit and expiry values |
-| 1-2 | How a signed-up user's address becomes coordinates |
 | 3 | City default coordinates and travel speed |
 | 3 | ETA used by restaurant search |
 | 3 | Exact diet-to-dish mapping for the four diets |
