@@ -195,7 +195,14 @@ test("Genie's replies stream in, and its preview is confirmed by a click", async
     let reply = "Here is your preview.";
     if (said.startsWith("add")) {
       await tool("add_to_cart", { dish_id: "D0001" }, await addDosa());
+      // Two calls that read the same, and a reply in Markdown with markup that must stay text.
+      for (let i = 0; i < 2; i += 1) {
+        await tool("view_cart", {}, await page.request.get("/api/cart"));
+      }
       await tool("preview_order", {}, await preview());
+      reply =
+        "Here is your **preview**.\n\n1. `D0001` added\n2. Say *yes* to order\n\n" +
+        "<img src=x onerror=alert(1)>";
     } else if (said.startsWith("preview")) {
       await tool("preview_order", {}, await preview());
     } else {
@@ -227,7 +234,19 @@ test("Genie's replies stream in, and its preview is confirmed by a click", async
   await expect(cart()).toContainText("Nothing here yet.");
   await say("add a mysore masala dosa");
   await expect(replies.last()).toContainText("Here is your preview.");
-  await expect(replies.last().getByTestId("tool-trace")).toHaveCount(2);
+  const traces = replies.last().getByTestId("tool-trace");
+  await expect(traces).toHaveCount(3);
+  await expect(traces.nth(1)).toHaveText("Checked your cart · total ₹343 (×2)");
+  await expect(replies.last().locator("strong")).toHaveText("preview");
+  await expect(replies.last().locator("ol > li")).toHaveText([
+    "D0001 added",
+    "Say yes to order",
+  ]);
+  await expect(replies.last().locator("code")).toHaveText("D0001");
+  await expect(replies.last().locator("em")).toHaveText("yes");
+  await expect(replies.last()).toContainText("<img src=x onerror=alert(1)>");
+  await expect(replies.last().locator("img")).toHaveCount(0);
+  await expect(replies.last()).not.toContainText("**");
   await expect(cart()).toContainText(DOSA);
   await expect(preview).toContainText("₹343");
   await shot("6-genie-preview");

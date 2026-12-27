@@ -20,6 +20,7 @@ import { buildRules, dishBlocks } from "@/lib/commerce/safety";
 import type { CommerceContext, Diet } from "@/lib/commerce/types";
 import type { Db } from "@/lib/db";
 import { dishes, genieState, restaurants, users } from "@/lib/db/schema";
+import { MAX_STEPS, NO_REPLY } from "@/lib/genie/chat";
 import { saysName, words } from "@/lib/genie/intent";
 import {
   createCatalogDb,
@@ -1677,5 +1678,29 @@ describe("picking from a list (DEF-05)", () => {
     const who = await signIn();
     await pick(who, "add the first one", IDLI);
     expect((await holdings(who)).cart).toEqual([]);
+  });
+});
+
+describe("a turn the model ends without a word", () => {
+  const look: ToolCall = ["view_cart", {}];
+
+  it("says so when the step limit ends on a tool call", async () => {
+    const who = await signIn();
+    const model = scripted(...Array.from({ length: MAX_STEPS }, () => ({ calls: [look] })));
+    const reply = await send(who, "what's in my cart?", { model });
+    expect(model.doStreamCalls).toHaveLength(MAX_STEPS);
+    expect(reply.text).toBe(NO_REPLY);
+  });
+
+  it("says so when the model answers with nothing at all", async () => {
+    const reply = await send(await signIn(), "hello", { model: scripted({}) });
+    expect(reply.text).toBe(NO_REPLY);
+  });
+
+  it("adds nothing when the app has its own question to ask", async () => {
+    const model = calling(["add_to_cart", { dish_id: DOSA }]);
+    const reply = await send(await signIn(), "what's good here?", { model });
+    expect(reply.text.endsWith("? Reply yes.")).toBe(true);
+    expect(reply.text).not.toContain(NO_REPLY);
   });
 });

@@ -12,6 +12,16 @@ export function instructions(
     `The user's profile: diet ${diet}; allergens ${allergens.join(", ") || "none"}; city ` +
       `${city}; usual budget ${budget ? `₹${budget}` : "not set"}.`,
     "The app enforces the diet, allergens and city. Never suggest a way around them.",
+    "Judge diet and allergens only from the data flags: veg_type or is_veg, jain_friendly or " +
+      "is_jain, and allergens. Never work them out from a dish's name or from ingredients you " +
+      "assume it has: a dish flagged jain friendly is fine for a Jain diet. If the data " +
+      "doesn't say, say you don't know.",
+    "Describe an order only as its status says. PLACED: received. ACCEPTED: the restaurant " +
+      "accepted it and has not started preparing it. PREPARING: being prepared. " +
+      "OUT_FOR_DELIVERY: on its way. DELIVERED: arrived. CANCELLED: cancelled.",
+    "Twiggy takes no payments and has no refunds. Never say money was charged, paid, held or " +
+      "refunded, not even after a cancellation.",
+    "The app holds no name for the user. Never invent one.",
     "When the user names an allergy for this order only, such as a friend's, the app records " +
       "and enforces it. Don't suggest changing the saved profile for it, or a way around it.",
     stated

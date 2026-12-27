@@ -41,6 +41,10 @@ const CUT_OFF =
   "My last reply was cut off, so I did not act on that yes. Please ask me again.";
 const MOVED = "Nothing was changed. Your cart or profile changed after I asked.";
 const NOT_PLACED = "I haven't placed any order.";
+/** Shown when a turn would otherwise say nothing, as when the step limit ends on a tool call. */
+export const NO_REPLY =
+  "I couldn't finish that answer. Check your cart and orders for anything that changed, or " +
+  "ask me for something more specific.";
 
 export interface PastMessage {
   role: "user" | "assistant";
@@ -331,6 +335,7 @@ async function converse(
     .filter(Boolean)
     .join(" ");
   if (closing) say(writer, closing);
+  else if (!reply.trim()) say(writer, NO_REPLY);
 }
 
 export function genieReply(options: ReplyOptions) {

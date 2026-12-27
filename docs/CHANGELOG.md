@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-27: Step 4, M6 eval, data grounding and Markdown
+
+- M6: `npm run eval -- --limit 25` (`scripts/eval.ts`) runs the sample intents through Genie and the OpenRouter model on an in-memory PGlite copy of the official dataset. It scores the cart, offers, previews and orders against the dataset's own flags. Order intents get scripted follow-ups up to the final "yes". Results are in `docs/eval-results.json`.
+- Final run, `deepseek/deepseek-v4-flash-0731`: 23 of 25 passed (92%); 20 of 21 satisfiable and 3 of 4 unsatisfiable. 0 constraint violations. 3.68 tool calls per intent. 4,557 ms average and 9,710 ms p95 per model reply. 299,346 input and 20,515 output tokens, $0.023 as reported by OpenRouter.
+- An earlier run of the same day scored 24 of 25 (96%) with a looser scorer, which passed #4 for listing dishes. Under the final scorer it is also 23 of 25.
+- DEF-13: the live cart state now has `veg_type`, `is_veg`, `is_jain` and `allergens` for each item (`lib/genie/live.ts`), and the prompt says to judge diet only from the data.
+- DEF-14, DEF-15: the prompt now describes each order status, says `ACCEPTED` is not preparing, and forbids payment or refund claims. These are prompt rules, not enforced in code, and no eval intent tests them.
+- DEF-20: replies render bold, italic, inline code, lists and line breaks as React elements, with no HTML injection. Tool calls that read the same in one reply share a line with a count.
+- A turn that would end with no words now says it could not finish the answer (`NO_REPLY` in `lib/genie/chat.ts`). The eval counts that line as a failure.
+- The prompt says the app holds no name for the user and never to invent one.
+- The eval numbers above were measured before these two changes, and the eval was not rerun.
+- Added assertions to the Genie browser test: Markdown is rendered, markup stays text, and calls that read the same share one line.
+- `typecheck`, `lint`, `test` (798 passed), `build` and the end-to-end suite on Neon (16 passed, one temporary user, removed afterwards) all passed.
+- Committed, not pushed.
+
 ## 2026-12-27: Step 3, confirmations, swaps and follow-up previews
 
 - DEF-06: a longer yes made only of approving words is now accepted ("yes, place it now", "I confirm the existing order"), if its verbs fit the offer. "But don't place the order" never places one (`readApproval` in `lib/genie/intent.ts`).
@@ -196,7 +211,11 @@
 
 ## Eval failure log (P12)
 
-No evals run yet.
-
 | Date | Intent | What failed | Cause | Fix |
 |---|---|---|---|---|
+| 2026-12-27 | #20, run 2 | Empty reply after 14 searches for a dessert. | All 6 model steps ended in tool calls, so `MAX_STEPS` was reached before any text (`lib/genie/chat.ts`). | A fallback line replaces the empty reply. The repeated searches are open. |
+| 2026-12-27 | #21, run 1 | Empty reply, no tool calls. | Unknown: finish reasons were not recorded then. | The eval now records them. It passed in run 2. Open. |
+| 2026-12-27 | #25, run 2 | "Let me know what you'd like to order!" for "make it two". | The scorer wants a question mark. Borderline. | Open. Scorer left as it was. |
+| 2026-12-27 | #4, run 1 | Listed five dishes and asked which to add, instead of asking what was meant. | The prompt asks for top picks on a vague request, and the scorer accepted any question. | Scorer tightened. The agent is unchanged and asked properly in run 2. |
+| 2026-12-27 | #24, run 2 (passed) | Called the user "Arjun". The app holds no name. | The model made it up. | Prompt rule added. Not retested on the model. |
+| 2026-12-27 | #2, #7, #8 and others (passed) | "add the first one" needed an extra yes. | Not confirmed. Likely: the same dish name at two restaurants leaves it without a place in the list (`namedIn`, `lib/genie/guard.ts`). | Open. |

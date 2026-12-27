@@ -2,7 +2,7 @@
 
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import Link from "next/link";
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import type { CartView } from "@/lib/commerce/cart";
 import type { OrderView, PreviewData } from "@/lib/commerce/orders";
 import { fullLoad } from "@/lib/web/api";
@@ -10,7 +10,7 @@ import { rupees } from "@/lib/web/format";
 import { useLive } from "@/lib/web/use-live";
 import { CartPanel } from "./cart-panel";
 import { useGenieChat } from "./chat-provider";
-import { ToolTrace } from "./tool-trace";
+import { ToolTrace, traceLine } from "./tool-trace";
 
 const MAX_MESSAGE = 1000;
 const SORRY = "Genie could not finish that. Please try again.";
@@ -27,8 +27,109 @@ function refusalOf(error: Error | undefined): { error?: string; code?: string } 
   }
 }
 
+// The Markdown a reply may use: bold, italic, inline code, lists and line breaks. It is built
+// from React elements only, so markup in a reply is shown as text and never run.
+type Block =
+  | { kind: "p"; lines: string[] }
+  | { kind: "ul" | "ol"; start: number; items: string[][] };
+
+const BULLET = /^[-*+•]\s+(.*)$/;
+const NUMBERED = /^(\d{1,3})[.)]\s+(.*)$/;
+const HEADING = /^#{1,6}\s+(.*)$/;
+/** Code, then bold in either spelling, then italic. */
+const INLINE =
+  /`([^`\n]+)`|\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)|(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])/g;
+
+function blocksOf(text: string): Block[] {
+  const blocks: Block[] = [];
+  /** A blank line ends a paragraph, but not a list that goes on after it. */
+  let gap = false;
+  for (const raw of text.replaceAll("***", "**").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) {
+      gap = true;
+      continue;
+    }
+    const last = blocks.at(-1);
+    const list = last && last.kind !== "p" ? last : undefined;
+    const numbered = NUMBERED.exec(line);
+    const bullet = numbered ? null : BULLET.exec(line);
+    if (list && /^\s{2,}/.test(raw)) {
+      // Indented under an item: the details of that dish, not an item of its own.
+      list.items.at(-1)!.push(bullet ? bullet[1] : line);
+    } else if (numbered || bullet) {
+      const kind = numbered ? "ol" : "ul";
+      const item = [numbered ? numbered[2] : bullet![1]];
+      if (list?.kind === kind) list.items.push(item);
+      else blocks.push({ kind, start: numbered ? Number(numbered[1]) : 1, items: [item] });
+    } else {
+      const heading = HEADING.exec(line);
+      const content = heading ? `**${heading[1].replaceAll("**", "")}**` : line;
+      if (last?.kind === "p" && !gap && !heading) last.lines.push(content);
+      else blocks.push({ kind: "p", lines: [content] });
+    }
+    gap = false;
+  }
+  return blocks;
+}
+
+/** A marker with no partner, as while a reply is still streaming, is not shown. */
+const unmarked = (text: string) => text.replaceAll("**", "").replaceAll("`", "");
+
+function inline(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let at = 0;
+  for (const match of text.matchAll(INLINE)) {
+    const [whole, code, bold, underlined, italic] = match;
+    const key = match.index;
+    if (key > at) nodes.push(unmarked(text.slice(at, key)));
+    if (code !== undefined) {
+      nodes.push(
+        <code key={key} className="font-mono text-amber">
+          {code}
+        </code>,
+      );
+    } else if (italic !== undefined) {
+      nodes.push(<em key={key}>{inline(italic)}</em>);
+    } else {
+      nodes.push(
+        <strong key={key} className="font-semibold">
+          {inline(bold ?? underlined)}
+        </strong>,
+      );
+    }
+    at = key + whole.length;
+  }
+  if (at < text.length) nodes.push(unmarked(text.slice(at)));
+  return nodes;
+}
+
+const broken = (lines: string[]) =>
+  lines.map((line, i) => (
+    <Fragment key={i}>
+      {i > 0 && <br />}
+      {inline(line)}
+    </Fragment>
+  ));
+
+export function Markdown({ text }: { text: string }) {
+  return blocksOf(text).map((block, i) => {
+    if (block.kind === "p") return <p key={i}>{broken(block.lines)}</p>;
+    const items = block.items.map((item, j) => <li key={j}>{broken(item)}</li>);
+    return block.kind === "ul" ? (
+      <ul key={i} className="list-disc space-y-1 pl-5">
+        {items}
+      </ul>
+    ) : (
+      <ol key={i} start={block.start} className="list-decimal space-y-1 pl-5">
+        {items}
+      </ol>
+    );
+  });
+}
+
 /** `writing` is set while this reply is still streaming. */
-function Message({ message, writing }: { message: UIMessage; writing: boolean }) {
+export function Message({ message, writing }: { message: UIMessage; writing: boolean }) {
   if (message.role === "user") {
     return (
       <li className="ml-10 self-end rounded-2xl rounded-br-md bg-amber px-4 py-2 text-sm text-char">
@@ -36,25 +137,36 @@ function Message({ message, writing }: { message: UIMessage; writing: boolean })
       </li>
     );
   }
+  const traces = message.parts.map((part) => {
+    if (!isToolUIPart(part)) return null;
+    const output = part.state === "output-available" ? part.output : undefined;
+    const ended =
+      part.state === "output-error"
+        ? "not run"
+        : writing
+          ? undefined
+          : "stopped before it answered";
+    return traceLine(getToolName(part), output, ended);
+  });
   return (
     <li className="mr-6 space-y-2" data-testid="genie-reply">
       {message.parts.map((part, i) => {
         if (part.type === "text") {
+          if (!part.text.trim()) return null;
           return (
-            <p key={i} className="rounded-2xl rounded-bl-md bg-raised px-4 py-2 text-sm whitespace-pre-wrap">
-              {part.text}
-            </p>
+            <div
+              key={i}
+              className="space-y-2 rounded-2xl rounded-bl-md bg-raised px-4 py-2 text-sm break-words"
+            >
+              <Markdown text={part.text} />
+            </div>
           );
         }
-        if (!isToolUIPart(part)) return null;
-        const output = part.state === "output-available" ? part.output : undefined;
-        const ended =
-          part.state === "output-error"
-            ? "not run"
-            : writing
-              ? undefined
-              : "stopped before it answered";
-        return <ToolTrace key={i} name={getToolName(part)} output={output} ended={ended} />;
+        const line = traces[i];
+        // Calls that read the same are one line, where the first of them was made.
+        if (!line || traces.findIndex((other) => other?.text === line.text) !== i) return null;
+        const times = traces.filter((other) => other?.text === line.text).length;
+        return <ToolTrace key={i} {...line} times={times} />;
       })}
     </li>
   );

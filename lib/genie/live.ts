@@ -2,13 +2,36 @@
 import { describeError } from "../api/respond";
 import { getCart, type CartView } from "../commerce/cart";
 import { listOrders, type OrderView } from "../commerce/orders";
+import { getMenu } from "../commerce/search";
 import type { CommerceContext } from "../commerce/types";
 
 const RECENT_ORDERS = 3;
 
+/** The catalog's diet flags for a dish, so Genie never has to work them out from its name. */
+export interface DishFlags {
+  veg_type: string;
+  is_veg: boolean;
+  is_jain: boolean;
+}
+
 export interface Live {
   cart: CartView;
   orders: OrderView[];
+  /** By dish id, for the dishes in the cart. */
+  flags: Map<string, DishFlags>;
+}
+
+/** A cart holds one restaurant's dishes, so its menu has them all, blocked ones included. */
+async function cartFlags(ctx: CommerceContext, cart: CartView): Promise<Live["flags"]> {
+  const flags: Live["flags"] = new Map();
+  if (cart.items.length === 0 || !cart.restaurant) return flags;
+  const menu = await getMenu(ctx, { restaurant_id: cart.restaurant.restaurant_id });
+  if (!menu.ok) return flags;
+  for (const dish of [...menu.data.items, ...menu.data.blocked]) {
+    const { dish_id, veg_type, jain_friendly } = dish;
+    flags.set(dish_id, { veg_type, is_veg: veg_type === "veg", is_jain: jain_friendly });
+  }
+  return flags;
 }
 
 /** Null when it can't be read. The reply goes on without it. */
@@ -18,7 +41,9 @@ export async function readLive(ctx: CommerceContext, requestId: string): Promise
       getCart(ctx),
       listOrders(ctx, { limit: RECENT_ORDERS }),
     ]);
-    return cart.ok && orders.ok ? { cart: cart.data, orders: orders.data.orders } : null;
+    if (!cart.ok || !orders.ok) return null;
+    const flags = await cartFlags(ctx, cart.data);
+    return { cart: cart.data, orders: orders.data.orders, flags };
   } catch (error) {
     console.error(`[${requestId}] genie state ${describeError(error)}`);
     return null;
@@ -37,7 +62,7 @@ export function cartLine(live: Live | null): string {
 /** The same state for the model, as data. */
 export function liveNote(live: Live | null): string {
   if (!live) return "The cart and orders could not be read. Use view_cart and track_order.";
-  const { cart, orders } = live;
+  const { cart, orders, flags } = live;
   const state = {
     cart:
       cart.items.length === 0
@@ -48,12 +73,15 @@ export function liveNote(live: Live | null): string {
             cannot_be_ordered: cart.restaurant?.orderable
               ? undefined
               : cart.restaurant?.unavailable.map((block) => block.reason),
-            items: cart.items.map(({ dish_id, name, quantity, unit_price, blocked }) => ({
-              dish_id,
-              name,
-              quantity,
-              unit_price,
-              blocked: blocked.length > 0 ? blocked.map((block) => block.reason) : undefined,
+            items: cart.items.map((item) => ({
+              dish_id: item.dish_id,
+              name: item.name,
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+              ...flags.get(item.dish_id),
+              allergens: item.allergens,
+              blocked:
+                item.blocked.length > 0 ? item.blocked.map((block) => block.reason) : undefined,
             })),
             total: cart.total,
           },

@@ -40,20 +40,29 @@ function detail(name: string, output: Output): string {
   return typeof output.total === "number" ? `total ${rupees(output.total)}` : "done";
 }
 
-/** `ended` says why there will be no output, when there won't be one. */
-export function ToolTrace(props: { name: string; output?: unknown; ended?: string }) {
-  const { name, output, ended } = props;
+/** One call in words. `ended` says why there will be no output, when there won't be one. */
+export function traceLine(name: string, output: unknown, ended?: string) {
   const result = output as Output | undefined;
+  return {
+    text: `${LABELS[name] ?? name} · ${result ? detail(name, result) : (ended ?? "working…")}`,
+    failed: Boolean(result?.error || (!result && ended)),
+  };
+}
+
+/** `times` counts the calls in one reply that read the same, which share this line. */
+export function ToolTrace(props: { text: string; failed: boolean; times: number }) {
+  const { text, failed, times } = props;
   return (
     <p data-testid="tool-trace" className="flex items-baseline gap-2 text-xs text-muted">
       <span
         aria-hidden
         className={`size-1.5 shrink-0 translate-y-[-1px] rounded-full ${
-          result?.error || (!result && ended) ? "bg-coral" : "bg-amber"
+          failed ? "bg-coral" : "bg-amber"
         }`}
       />
       <span>
-        {LABELS[name] ?? name} · {result ? detail(name, result) : (ended ?? "working…")}
+        {text}
+        {times > 1 && ` (×${times})`}
       </span>
     </p>
   );

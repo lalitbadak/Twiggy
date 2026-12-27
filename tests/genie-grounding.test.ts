@@ -1,0 +1,91 @@
+// What Genie is told about diet, order status and money (DEF-13, DEF-14, DEF-15).
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { addItem } from "@/lib/commerce/cart";
+import type { Db } from "@/lib/db";
+import { users } from "@/lib/db/schema";
+import { liveNote, readLive } from "@/lib/genie/live";
+import { instructions } from "@/lib/genie/prompt";
+import { contextFor, createCatalogDb, createUser, TIMEOUT, unwrap } from "./helpers/commerce";
+
+/** R001, Bengaluru: none of the first two has an allergen. */
+const DOSA = "D0001"; // veg, not jain friendly
+const CHICKEN = "D0002"; // nonveg
+const UPMA = "D0003"; // veg, jain friendly, gluten and tree nuts
+
+let db: Db;
+let close: () => Promise<void>;
+
+beforeAll(async () => {
+  ({ db, close } = await createCatalogDb());
+}, TIMEOUT);
+
+afterAll(async () => {
+  await close?.();
+});
+
+async function cartItems(ctx: Parameters<typeof readLive>[0]) {
+  const note = liveNote(await readLive(ctx, "test"));
+  return JSON.parse(note.slice(note.indexOf("{"))).cart.items as Record<string, unknown>[];
+}
+
+describe("the live cart state (DEF-13)", () => {
+  it("carries each dish's diet flags and allergens from the catalog", async () => {
+    const ctx = contextFor(db, await createUser(db));
+    for (const dish_id of [DOSA, CHICKEN, UPMA]) unwrap(await addItem(ctx, { dish_id }));
+
+    expect(await cartItems(ctx)).toEqual([
+      expect.objectContaining({
+        dish_id: DOSA,
+        veg_type: "veg",
+        is_veg: true,
+        is_jain: false,
+        allergens: [],
+      }),
+      expect.objectContaining({ dish_id: CHICKEN, veg_type: "nonveg", is_veg: false }),
+      expect.objectContaining({
+        dish_id: UPMA,
+        is_veg: true,
+        is_jain: true,
+        allergens: ["gluten", "tree_nut"],
+      }),
+    ]);
+  });
+
+  it("keeps the flags on a dish the profile now blocks", async () => {
+    const user = await createUser(db);
+    const ctx = contextFor(db, user);
+    for (const dish_id of [CHICKEN, UPMA]) unwrap(await addItem(ctx, { dish_id }));
+    await db.update(users).set({ diet: "jain" }).where(eq(users.id, user.id));
+
+    const [chicken, upma] = await cartItems(ctx);
+    expect(chicken).toMatchObject({ is_veg: false, is_jain: false });
+    expect(chicken.blocked).toHaveLength(1);
+    expect(upma).toMatchObject({ is_jain: true });
+    expect(upma.blocked).toBeUndefined();
+  });
+});
+
+describe("the grounding rules", () => {
+  const rules = instructions(
+    { diet: "jain", allergens: [], city: "Mumbai", budget: null } as never,
+    null,
+  );
+
+  it("judges diet only from the data flags (DEF-13)", () => {
+    expect(rules).toContain("Never work them out from a dish's name");
+    expect(rules).toContain("flagged jain friendly is fine for a Jain diet");
+  });
+
+  it("does not call an accepted order preparing (DEF-14)", () => {
+    expect(rules).toContain("ACCEPTED: the restaurant accepted it and has not started");
+  });
+
+  it("forbids claims of a payment or refund (DEF-15)", () => {
+    expect(rules).toContain("no payments and has no refunds");
+  });
+
+  it("forbids inventing a name for the user", () => {
+    expect(rules).toContain("holds no name for the user. Never invent one.");
+  });
+});
