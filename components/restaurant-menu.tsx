@@ -37,13 +37,14 @@ export function RestaurantMenu({ id }: { id: string }) {
   /** Set when the cart holds another restaurant's dishes. */
   const [swap, setSwap] = useState<DishView>();
 
-  async function add(dish: DishView, clearFirst = false) {
+  async function add(dish: DishView, replaceCart = false) {
     setAdding(true);
     setProblem(undefined);
     setSwap(undefined);
     try {
-      if (clearFirst) await api("/api/cart", { method: "DELETE" });
-      await api("/api/cart/items", { method: "POST", body: { dish_id: dish.dish_id } });
+      // One request, so a refused dish leaves the old cart where it was.
+      const body = { dish_id: dish.dish_id, replace_cart: replaceCart };
+      await api("/api/cart/items", { method: "POST", body });
     } catch (error) {
       if (error instanceof ApiError && error.code === "DIFFERENT_RESTAURANT") setSwap(dish);
       setProblem(messageOf(error));

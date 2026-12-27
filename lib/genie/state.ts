@@ -34,6 +34,8 @@ const pending = z.discriminatedUnion("kind", [
     cart_version: z.number().optional(),
     /** Allergens named with the request, so a cart cleared by these calls can't drop them. */
     keep: z.array(z.string()).optional(),
+    /** The request asked for the order preview too, to follow the change. */
+    then_preview: z.boolean().optional(),
     stale,
   }),
 ]);
@@ -44,6 +46,8 @@ const shownDish = z.object({
   name: z.string(),
   price: z.number(),
   restaurant_id: z.string().optional(),
+  /** Its place in the list the reply gave, so "the first one" means something. */
+  nth: z.number().optional(),
 });
 export type ShownDish = z.infer<typeof shownDish>;
 

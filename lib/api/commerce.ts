@@ -106,7 +106,11 @@ export function deleteCart(db: Db, request: Request, now = new Date()) {
 
 export function createCartItem(db: Db, request: Request, now = new Date()) {
   return signedIn(db, request, now, (ctx) =>
-    withBody(request, async (body) => send(await addItem(ctx, body as AddItemInput))),
+    // `replace_cart` is the web's restaurant switch: empty and add as one change.
+    withBody(request, async (body) => {
+      const options = { replaceCart: body.replace_cart === true };
+      return send(await addItem(ctx, body as AddItemInput, options));
+    }),
   );
 }
 

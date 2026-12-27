@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27: Step 3, confirmations, swaps and follow-up previews
+
+- DEF-06: a longer yes made only of approving words is now accepted ("yes, place it now", "I confirm the existing order"), if its verbs fit the offer. "But don't place the order" never places one (`readApproval` in `lib/genie/intent.ts`).
+- DEF-10: in a swap the removal waits and runs in one transaction with its replacement, and is neither run nor offered alone if the add is refused. The web's restaurant switch is one request (`replace_cart` on `POST /api/cart/items`). A stated budget is now compared with the cart before the whole swap.
+- DEF-08: a preview asked for with a change is remembered with the offer and follows the yes. After a change run at once, the app previews if the model didn't.
+- DEF-05: "swap X for Y", "replace with Y", "instead of" and "add the first one" count as asking. A swap that would end a one-order allergy rule is still asked about.
+- Updated two tests for the new behaviour: a clear swap runs at once, and a cart cleared beside a refused add is kept.
+- Updated `docs/SPEC.md`: the Genie section (including the two notes pending from earlier) and the cart route.
+- `typecheck`, `lint`, `test` (763 passed), `build` and the end-to-end suite on Neon (16 passed, one temporary user, removed afterwards) all passed.
+- No end-to-end test covers the web restaurant switch. Genie has still not run against a real model.
+- Committed, not pushed.
+
 ## 2026-12-27: Step 2, safety, preview validity and schema parity
 
 - DEF-09: questions and look-ups no longer count as asking for a change ("the price of X", "how to cancel", "without changing anything"). A change the model still tries is only offered, for a yes (`lib/genie/intent.ts`).

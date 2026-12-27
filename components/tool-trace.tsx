@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
 /** The fields this line reads, out of whatever a tool returned. */
 interface Output {
   held?: boolean;
+  staged?: boolean;
   error?: string;
   total?: number;
   status?: string;
@@ -29,6 +30,7 @@ interface Output {
 
 function detail(name: string, output: Output): string {
   if (output.held) return "waiting for your yes";
+  if (output.staged) return "waiting for the replacement";
   if (output.error) return output.error;
   if (name === "search_restaurants") {
     return output.no_match?.message ?? `${output.total_restaurants} found`;

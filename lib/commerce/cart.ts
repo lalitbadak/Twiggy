@@ -278,9 +278,14 @@ const overLimit = (inCart: number) =>
     max: MAX_QUANTITY,
   });
 
+/**
+ * With `replaceCart` the cart is emptied and the dish added in one transaction, so a refused
+ * dish leaves the cart as it was. The dish is checked before anything is emptied.
+ */
 export async function addItem(
   ctx: CommerceContext,
   input: AddItemInput,
+  { replaceCart = false }: { replaceCart?: boolean } = {},
 ): Promise<Result<CartView>> {
   const parsed = parseInput(addItemInput, input);
   if (!parsed.ok) return parsed;
@@ -295,7 +300,7 @@ export async function addItem(
     if (refusal) return refusal;
 
     const { restaurant } = found;
-    if (cart.restaurantId && cart.restaurantId !== restaurant.id) {
+    if (!replaceCart && cart.restaurantId && cart.restaurantId !== restaurant.id) {
       const current = await findRestaurant(tx, cart.restaurantId);
       return refuse(
         "DIFFERENT_RESTAURANT",
@@ -303,8 +308,9 @@ export async function addItem(
         { cart_restaurant_id: cart.restaurantId },
       );
     }
-    const inCart = await quantityInCart(tx, userId, dish_id);
+    const inCart = replaceCart ? 0 : await quantityInCart(tx, userId, dish_id);
     if (inCart + quantity > MAX_QUANTITY) return overLimit(inCart);
+    if (replaceCart) await emptyCart(tx, userId, now);
 
     await tx
       .insert(cartItems)

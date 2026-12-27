@@ -217,7 +217,7 @@ A thin layer over `lib/commerce/`. Sign-in is the session cookie or a bearer MCP
 | `GET /api/restaurants/[id]/menu` | `getMenu` | 200 |
 | `GET /api/cart` | `getCart` | 200 |
 | `DELETE /api/cart` | `clearCart` | 200 |
-| `POST /api/cart/items` | `addItem` | 200 |
+| `POST /api/cart/items` | `addItem`. With `replace_cart: true`, checks the dish (this order's allergies included), then empties the cart and adds in one transaction | 200 |
 | `PATCH /api/cart/items/[dishId]` | `setQuantity` | 200 |
 | `DELETE /api/cart/items/[dishId]` | `removeItem` | 200 |
 | `POST /api/orders/preview` | `previewOrder` | 200 |
@@ -271,8 +271,12 @@ The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `R
 - Every response has an `X-Request-Id` and is `Cache-Control: no-store`.
 - Without `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` it answers 503 `GENIE_UNAVAILABLE`.
 - Genie runs the shared tools in `lib/tools/`. The model gets 11 of them: `place_order` is called only by the server, after a yes.
-- A change runs at once only if the user's own message asks for it, names the dish (or points to it) and states any quantity above one. Otherwise it is tried in a rolled-back transaction and, if the engine would accept it, offered as a question the app writes from the call (P30).
-- A yes is a whole message from a fixed English, Hinglish and Hindi list. It runs the offered changes in one transaction, all or none, without calling the model.
+- A change runs at once only if the user's own message asks for it, names the dish (or points to it) and states any quantity above one. Otherwise it is tried in a rolled-back transaction and, if the engine would accept it, offered as a question the app writes from the call (P30). "Swap X for Y", "replace with Y" and "add the first one", from the list in the last reply, count as asking.
+- A second add of the same dish in one reply is asked about first.
+- After an offer the user didn't accept, a bare "cancel it" is taken to mean that offer, so cancelling a placed order is asked about first.
+- A swap happens whole or not at all: the removal waits for its replacement and both run in one transaction. If the add is refused, the removal is neither run nor offered alone. A swap that would empty the cart and so end an allergy rule for this order (P36) is asked about first.
+- A yes is a whole message made only of approving words in English, Hinglish or Hindi ("yes", "yes, place it now", "I confirm the existing order"), with verbs that fit what was offered. It may add "but don't place the order", which never places one. It runs the offered changes in one transaction, all or none, without calling the model.
+- A request that also asks for the preview keeps that wish: the preview follows the change, and ordering still needs its own yes.
 - A stated budget caps the cart total (P35). It is checked when a change runs, is offered or is accepted, and passed to `preview_order` whether or not the model passes it. A number without ₹ or "Rs" must be at least 100 (50 after "budget"). Lowering a cart is always allowed.
 - Live state: every turn reads the cart and the last 3 orders and gives them to the model beside the profile, as data, so it knows what the user did with the app's buttons. If they can't be read, the reply goes on without them.
 - From the browser only text is read: the new message and the last 20 before it, plus a flag that the last reply was cut off, which can only stop a yes. Tool results and system messages it sends are ignored.

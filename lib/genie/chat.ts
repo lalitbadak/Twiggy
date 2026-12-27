@@ -13,11 +13,20 @@ import {
 } from "ai";
 import { describeError } from "../api/respond";
 import { setOrderAllergens } from "../commerce/cart";
-import { LARGE_ORDER_RUPEES } from "../commerce/orders";
+import { LARGE_ORDER_RUPEES, type PreviewData } from "../commerce/orders";
 import type { ProfileData } from "../commerce/profile";
 import type { CommerceContext } from "../commerce/types";
-import { applyCalls, createTurn, doneText, MODEL_TOOLS, onlyCancels } from "./guard";
-import { isCleanYes, readAllergies } from "./intent";
+import type { ToolOutcome } from "../tools/run";
+import {
+  applyCalls,
+  createTurn,
+  doneText,
+  MODEL_TOOLS,
+  onlyCancels,
+  previewQuestion,
+  previewWith,
+} from "./guard";
+import { readAllergies, readApproval, type Approval } from "./intent";
 import { cartLine, liveNote, readLive, type Live } from "./live";
 import { instructions } from "./prompt";
 import { saveMemory, takeMemory, type Pending, type ShownDish, type Taken } from "./state";
@@ -31,6 +40,7 @@ const SORRY = "Genie could not finish that. Please try again.";
 const CUT_OFF =
   "My last reply was cut off, so I did not act on that yes. Please ask me again.";
 const MOVED = "Nothing was changed. Your cart or profile changed after I asked.";
+const NOT_PLACED = "I haven't placed any order.";
 
 export interface PastMessage {
   role: "user" | "assistant";
@@ -56,6 +66,22 @@ function say(writer: UIMessageStreamWriter, text: string) {
   writer.write({ type: "text-start", id });
   writer.write({ type: "text-delta", id, delta: text });
   writer.write({ type: "text-end", id });
+}
+
+/** A tool call the app made itself, for the screen. */
+function show(
+  writer: UIMessageStreamWriter,
+  toolName: string,
+  input: unknown,
+  outcome: ToolOutcome,
+) {
+  const toolCallId = crypto.randomUUID();
+  writer.write({ type: "tool-input-available", toolCallId, toolName, input });
+  writer.write({
+    type: "tool-output-available",
+    toolCallId,
+    output: outcome.ok ? outcome.data : outcome.failure,
+  });
 }
 
 /** The history, with the ids of the dishes the last reply named so "the second one" works. */
@@ -103,10 +129,12 @@ async function acceptOffer(
   writer: UIMessageStreamWriter,
   options: ReplyOptions,
   offer: Pending,
+  approval: Approval,
   budget: number | null,
   live: Live | null,
 ) {
   const { ctx, requestId } = options;
+  if (offer.kind === "order" && approval.noOrder) return say(writer, NOT_PLACED);
   const large = offer.kind === "order" && offer.total > LARGE_ORDER_RUPEES;
   if (offer.kind === "order" && large && !offer.asked_twice) {
     const pending = { ...offer, asked_twice: true };
@@ -134,25 +162,34 @@ async function acceptOffer(
   const failed = results.find((result) => !result.outcome.ok);
   // Show only what stands: after a failure the earlier calls were rolled back.
   for (const { call, outcome } of failed ? [failed] : results) {
-    const toolCallId = crypto.randomUUID();
-    writer.write({
-      type: "tool-input-available",
-      toolCallId,
-      toolName: call.tool,
-      input: call.input,
-    });
-    writer.write({
-      type: "tool-output-available",
-      toolCallId,
-      output: outcome.ok ? outcome.data : outcome.failure,
-    });
+    show(writer, call.tool, call.input, outcome);
   }
-  say(
-    writer,
-    failed && !failed.outcome.ok
-      ? `Nothing was changed. ${failed.outcome.failure.error}`
-      : doneText(results),
-  );
+  if (failed && !failed.outcome.ok) {
+    return say(writer, `Nothing was changed. ${failed.outcome.failure.error}`);
+  }
+
+  // The preview the request asked for follows its change, and stops there.
+  const asked = offer.kind === "calls" && (offer.then_preview || approval.preview);
+  const follow = asked && !approval.noOrder;
+  const notes = [doneText(results, follow)];
+  if (follow) {
+    // Going ahead without allergen data was part of the yes.
+    const unchecked = calls.some((call) => "accept_unchecked_allergens" in call.input);
+    const input = unchecked ? { accept_unchecked_allergens: true } : {};
+    const outcome = await previewWith(ctx, requestId, input, budget);
+    show(writer, "preview_order", input, outcome);
+    if (outcome.ok) {
+      const preview = outcome.data as unknown as PreviewData;
+      const { confirmation_id, total } = preview;
+      const pending = { kind: "order" as const, confirmation_id, total, asked_twice: false };
+      await saveMemory(ctx.db, ctx.user.id, requestId, { pending, shown: [] });
+      notes.push(previewQuestion(preview));
+    } else {
+      notes.push(outcome.failure.error);
+    }
+  }
+  if (approval.noOrder) notes.push(NOT_PLACED);
+  say(writer, notes.join(" "));
 }
 
 type Output = { held?: boolean; code?: string } | null;
@@ -286,6 +323,8 @@ async function converse(
     await saveMemory(ctx.db, ctx.user.id, requestId, { pending: null, shown: [] });
     return;
   }
+  const previewed = await turn.settle();
+  if (previewed) show(writer, "preview_order", previewed.input, previewed.outcome);
   // Saved before the question is shown, so a quick "yes" finds it.
   await saveMemory(ctx.db, ctx.user.id, requestId, turn.memory(reply));
   const closing = [allergyNote(heard, live), turn.notice(explanation), turn.question()]
@@ -306,10 +345,13 @@ export function genieReply(options: ReplyOptions) {
         readLive(ctx, requestId),
       ]);
       const offer = memory.pending;
-      if (offer && isCleanYes(message)) {
+      const offered =
+        offer?.kind === "calls" ? offer.calls.map((call) => call.tool) : ("order" as const);
+      const approval = offer && readApproval(message, offered);
+      if (offer && approval) {
         const refusal = interrupted ? CUT_OFF : whyVoid(offer, memory.offeredAt, live);
         if (refusal) say(writer, refusal);
-        else await acceptOffer(writer, options, offer, memory.budget, live);
+        else await acceptOffer(writer, options, offer, approval, memory.budget, live);
       } else {
         await converse(writer, options, memory, live, heard);
       }

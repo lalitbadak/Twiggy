@@ -4,7 +4,12 @@ import {
   clausesAsking,
   isCleanYes,
   namesDish,
+  namesInOrder,
   readAllergies,
+  readApproval,
+  readOrdinal,
+  readSwap,
+  wantsPreview,
   saysName,
   saysQuantity,
   words,
@@ -390,5 +395,132 @@ describe("genieModel", () => {
     vi.stubEnv("OPENROUTER_API_KEY", "test-key");
     vi.stubEnv("OPENROUTER_MODEL", "some/model");
     expect(genieModel()).toMatchObject({ modelId: "some/model" });
+  });
+});
+
+describe("readApproval (DEF-06)", () => {
+  const swap = ["remove_from_cart", "add_to_cart"];
+
+  it.each([
+    "yes",
+    "Yes, place it now",
+    "Yes, go ahead",
+    "I confirm the existing order",
+    "Sure, do it.",
+    "YES PLACE IT NOW!",
+    "ok, go ahead and place the order please",
+    "haan ji, kar do",
+  ])("takes %j as a yes to an order", (message) => {
+    expect(readApproval(message, "order")).toMatchObject({ noOrder: false });
+  });
+
+  it.each([
+    "",
+    "ok",
+    "no",
+    "yes but make it spicy",
+    "yes, add a lassi too",
+    "place it later",
+    "not now",
+    "don't go ahead",
+    "should I confirm?",
+    "yes, cancel it",
+    "do the swap",
+    "yes, show preview",
+  ])("does not take %j as a yes to an order", (message) => {
+    expect(readApproval(message, "order")).toBeNull();
+  });
+
+  it.each([
+    "Yes, do the swap but do not place the order",
+    "yes, make the swap, but do NOT place the order",
+    "do the swap without placing the order",
+    "swap it but don't checkout",
+    "haan, lekin order mat karo",
+    "yes don't place the order",
+  ])("reads %j as the swap alone", (message) => {
+    expect(readApproval(message, swap)).toEqual({ noOrder: true, preview: false });
+  });
+
+  it("fits the verb to what was offered", () => {
+    expect(readApproval("yes, place it", ["cancel_order"])).toBeNull();
+    expect(readApproval("order kar do", ["cancel_order"])).toBeNull();
+    expect(readApproval("yes, cancel my order", ["cancel_order"])).not.toBeNull();
+    expect(readApproval("yes, cancel it", ["add_to_cart"])).toBeNull();
+    expect(readApproval("yes, remove it", ["add_to_cart"])).toBeNull();
+    expect(readApproval("yes, don't remove anything", swap)).toBeNull();
+  });
+});
+
+describe("readSwap (DEF-05)", () => {
+  it.each<[string, string, string]>([
+    ["swap my dosa for idli", "my dosa", "idli"],
+    ["replace the dosa with idli sambar", "the dosa", "idli sambar"],
+    ["replace with fruit custard", "", "fruit custard"],
+    ["swap out the dosa for idli", "the dosa", "idli"],
+    ["swap in idli for the dosa", "the dosa", "idli"],
+    ["switch the dosa to idli sambar", "the dosa", "idli sambar"],
+    ["add idli instead of the dosa", "the dosa", "add idli"],
+    ["instead of the dosa add idli", "the dosa", "add idli"],
+    ["dosa ki jagah idli", "dosa", "idli"],
+    ["can you replace my cart with custard?", "my cart", "custard"],
+  ])("reads %j", (message, out, into) => {
+    expect(readSwap(message)).toEqual({ out: words(out), into: words(into) });
+  });
+
+  it.each([
+    "should I swap dosa for idli?",
+    "can I replace the dosa?",
+    "how to replace an item",
+    "don't replace the dosa",
+    "maybe swap it for idli",
+    "swap dosa for idli or vada",
+    "what can I swap it with",
+    "add an idli",
+    "just asking, replace means what",
+    "switch to idli sambar",
+    "switch to Hindi",
+  ])("sees no swap asked for in %j", (message) => {
+    expect(readSwap(message)).toBeNull();
+  });
+});
+
+describe("wantsPreview (DEF-08)", () => {
+  it.each([
+    "replace the dosa with idli and show preview",
+    "add idli and checkout",
+    "swap it, then show me the preview",
+    "add the dosa and place the order",
+  ])("is true for %j", (message) => expect(wantsPreview(message)).toBe(true));
+
+  it.each([
+    "add idli",
+    "add idli, don't checkout",
+    "add idli, I'll checkout later",
+    "how do I checkout",
+    "show the preview without changing anything",
+  ])("is false for %j", (message) => expect(wantsPreview(message)).toBe(false));
+});
+
+describe("a place in a list (DEF-05)", () => {
+  it.each<[string, number | null]>([
+    ["add the first one", 0],
+    ["add the second one please", 1],
+    ["order option 3", 2],
+    ["pehla wala add karo", 0],
+    ["add the first two", null],
+    ["add a first class thali", null],
+    ["add two", null],
+  ])("reads %j", (message, at) => expect(readOrdinal(words(message))).toBe(at));
+
+  it.each(["give me the price of the first one", "give me option 2 details"])(
+    "asks for no change in %j",
+    (message) => expect(clausesAsking(message, "add")).toEqual([]),
+  );
+
+  it("follows the text, and takes the longer of two names", () => {
+    const said = words("Try the Mysore Masala Dosa, or the Idli Sambar");
+    const names = ["Idli Sambar", "Masala Dosa (Regular)", "Mysore Masala Dosa"];
+    expect(namesInOrder(said, names)).toEqual(["mysore masala dosa", "idli sambar"]);
   });
 });

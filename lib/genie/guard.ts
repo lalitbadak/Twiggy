@@ -11,10 +11,18 @@ import { internalError, runTool, type ToolError, type ToolOutcome } from "../too
 import { describeError } from "../api/respond";
 import {
   clausesAsking,
+  nameKey,
   namesDish,
+  namesInOrder,
   namesNothing,
+  pointsOnly,
+  readOrdinal,
+  readSwap,
   saysName,
   saysQuantity,
+  saysSwap,
+  wantsPreview,
+  wholeCart,
   words,
   type KnownDish,
 } from "./intent";
@@ -41,24 +49,25 @@ class Rollback extends Error {}
 
 /**
  * Runs one call. A change that raises the cart above the stated budget is reported as refused,
- * so the caller's transaction has to undo it (P35).
+ * so the caller's transaction has to undo it (P35). `start` is the total before all the calls
+ * it runs with, so a swap that lowers the cart is not refused half way.
  */
 async function runCapped(
   ctx: CommerceContext,
   call: Call,
   requestId: string,
   budget: number | null,
+  start: number,
 ): Promise<ToolOutcome> {
   const tool = toolNamed(call.tool);
   const raises = call.tool === "add_to_cart" || call.tool === "update_cart_item";
   if (budget === null || !raises) return runTool(tool, ctx, call.input, requestId);
 
-  const before = await getCart(ctx);
   const outcome = await runTool(tool, ctx, call.input, requestId);
   if (!outcome.ok) return outcome;
   const { total, items } = outcome.data as unknown as CartView;
   // Lowering a cart that is already over is always allowed.
-  if (total <= budget || (before.ok && total <= before.data.total)) return outcome;
+  if (total <= budget || total <= start) return outcome;
   const name = items.find((item) => item.dish_id === call.input.dish_id)?.name;
   const failure: ToolError = {
     error: `${name} was not added: the cart would be ₹${total}, over your ₹${budget} budget.`,
@@ -86,8 +95,13 @@ async function inTransaction(
   try {
     await ctx.db.transaction(async (tx) => {
       if (ready && !(await ready(tx))) throw new Rollback();
+      let start = 0;
+      if (budget !== null) {
+        const cart = await getCart({ ...ctx, db: tx });
+        if (cart.ok) start = cart.data.total;
+      }
       for (const call of calls) {
-        const outcome = await runCapped({ ...ctx, db: tx }, call, requestId, budget);
+        const outcome = await runCapped({ ...ctx, db: tx }, call, requestId, budget, start);
         results.push({ call, outcome });
         if (!outcome.ok) throw new Rollback();
         if (call.tool === "clear_cart" && keep.length > 0) {
@@ -163,8 +177,11 @@ function offerFor(
   }
 }
 
-/** What happened, in the app's words, after a "yes". */
-export function doneText(results: { call: Call; outcome: ToolOutcome }[]): string {
+/** What happened, in the app's words, after a "yes". `previewed` if a preview follows. */
+export function doneText(
+  results: { call: Call; outcome: ToolOutcome }[],
+  previewed = false,
+): string {
   let total: number | undefined;
   const sentences = results.map(({ call, outcome }) => {
     if (!outcome.ok) return "";
@@ -189,13 +206,13 @@ export function doneText(results: { call: Call; outcome: ToolOutcome }[]): strin
   const cleared = results.some(({ call }) => call.tool === "clear_cart");
   if (total) sentences.push(`The cart total is ₹${total}.`);
   else if (total === 0 && !cleared) sentences.push("The cart is now empty.");
-  if (results.some(({ call }) => call.tool === "add_to_cart")) {
+  if (!previewed && results.some(({ call }) => call.tool === "add_to_cart")) {
     sentences.push('Say "checkout" to see the order preview.');
   }
   return sentences.join(" ");
 }
 
-function previewQuestion(preview: PreviewData): string {
+export function previewQuestion(preview: PreviewData): string {
   const items = preview.items.map((item) => `${item.quantity} × ${item.name}`).join(", ");
   const to = preview.delivery_address ?? "your city's default delivery point";
   // The engine's large-order warning is written for MCP clients, so it is replaced here.
@@ -209,6 +226,52 @@ function previewQuestion(preview: PreviewData): string {
     ...notes,
     "Reply yes.",
   ].join(" ");
+}
+
+/** preview_order under the budget stated in chat, whether or not the caller passed it. */
+export function previewWith(
+  ctx: CommerceContext,
+  requestId: string,
+  input: Input,
+  budget: number | null,
+  cleared = false,
+): Promise<ToolOutcome> {
+  const checked = { ...input };
+  // Never a looser budget than the stated one.
+  if (budget !== null) {
+    checked.budget = Math.min((input.budget as number | undefined) ?? budget, budget);
+  } else if (cleared) {
+    // The model may still be passing the budget the user has just dropped.
+    delete checked.budget;
+  }
+  return runTool(toolNamed("preview_order"), ctx, checked, requestId);
+}
+
+const isRemoval = ({ tool, input }: Call) =>
+  tool === "remove_from_cart" ||
+  tool === "clear_cart" ||
+  (tool === "update_cart_item" && input.quantity === 0);
+
+/** The dishes the reply names, those it lists first in front, so "the first one" works. */
+function namedIn(reply: string, seen: ShownDish[]): ShownDish[] {
+  const said = words(reply);
+  const named = seen.filter((dish) => saysName(said, dish.name));
+  // What each name in the list means. A dish's full name comes before its name without a
+  // bracket, so "Idli Sambar" is not taken for "Idli Sambar (Combo)".
+  const meant = namesInOrder(said, named.map((dish) => dish.name)).map((key) => {
+    const exact = named.filter((dish) => words(dish.name).join(" ") === key);
+    return exact.length > 0 ? exact : named.filter((dish) => nameKey(dish.name) === key);
+  });
+  const ranked = named.map((dish) => {
+    const at = meant.findIndex((group) => group.includes(dish));
+    // Two dishes under one name can't be told apart by their place in the list.
+    const nth = at >= 0 && meant[at].length === 1 ? at : undefined;
+    return { dish, at: at < 0 ? meant.length : at, nth };
+  });
+  return ranked
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 10)
+    .map(({ dish, nth }) => ({ ...dish, ...(nth !== undefined && { nth }) }));
 }
 
 /** The dishes in any tool result, whichever shape it has. */
@@ -271,6 +334,18 @@ export function createTurn(options: {
   const { ctx, requestId, message, shown, budget, cleared = false, previous } = options;
   const { avoid = [], keep = [], ending = [] } = options;
   let emptied = false;
+  const swap = readSwap(message);
+  const asks = (change: "add" | "remove" | "clear") => clausesAsking(message, change).length > 0;
+  /** The message trades one thing for another, so neither half may happen without the other. */
+  const substituting = swap !== null || ((asks("remove") || asks("clear")) && asks("add"));
+  const previewWanted = wantsPreview(message);
+  /** Removals waiting to run in one transaction with their replacement. */
+  const staged: Call[] = [];
+  let replaced = false;
+  let failedAdd: string | null = null;
+  let changed = false;
+  let previewTried = false;
+  let unremoved: string | null = null;
   const held: (Call & { offer: string })[] = [];
   const seen = new Map<string, ShownDish>();
   const overBudget = new Set<string>();
@@ -312,11 +387,31 @@ export function createTurn(options: {
     return rows.map((row) => row.name);
   }
 
+  /** Whether emptying the cart is what a swap in the message asks for. */
+  async function swapsWholeCart() {
+    // It would end an allergy rule for this order, so that is asked about.
+    if (!swap || ending.length > 0) return false;
+    const lines = await cartLines();
+    if (wholeCart(swap.out)) return true;
+    return (
+      lines.length === 1 && (pointsOnly(swap.out) || namesDish(swap.out, lines[0], lines))
+    );
+  }
+
+  /** Whether a swap's replacement is already there, so the removal has nothing to wait for. */
+  async function replacementInCart(removed: unknown) {
+    if (!swap || swap.into.length === 0) return false;
+    const lines = await cartLines();
+    return lines.some(
+      (line) => line.dish_id !== removed && namesDish(swap.into, line, lines),
+    );
+  }
+
   /** Whether the user's own message asked for exactly this change. */
   async function saidByUser(name: string, input: Input): Promise<boolean> {
     // Going ahead without allergen data is always asked about, never assumed.
     if (input.accept_unchecked_allergens) return false;
-    if (name === "clear_cart") return clausesAsking(message, "clear").length > 0;
+    if (name === "clear_cart") return asks("clear") || swapsWholeCart();
     if (name === "cancel_order") {
       // "Can you cancel an order?" is about the app, not about this user's order.
       const asked = clausesAsking(message, "cancel").some(
@@ -340,18 +435,32 @@ export function createTurn(options: {
       if (!dish) return false;
       const known = new Map([...shown, ...lines].map((known) => [known.dish_id, known]));
       const menu = await allNames();
-      return (
-        clausesAsking(message, "add").some((clause) =>
-          namesDish(clause, dish, [...known.values()], menu),
-        ) &&
-        (quantity === 1 || saysQuantity(message, quantity, dish.name))
-      );
+      // By name, or by its place in the list the last reply gave.
+      const named = (said: string[]) =>
+        namesDish(said, dish, [...known.values()], menu) ||
+        shown.some((other) => other.dish_id === dishId && other.nth === readOrdinal(said));
+      // In a swap only what goes in may be added, never what comes out.
+      const asked =
+        (swap !== null && named(swap.into)) ||
+        clausesAsking(message, "add")
+          .filter((clause) => !saysSwap(clause))
+          .some(named);
+      return asked && (quantity === 1 || saysQuantity(message, quantity, dish.name));
     }
 
     const line = lines.find((item) => item.dish_id === dishId);
     if (!line) return false;
     if (name === "remove_from_cart" || quantity === 0) {
-      return clausesAsking(message, "remove").some((clause) => namesDish(clause, line, lines));
+      const asked = clausesAsking(message, "remove").some((clause) =>
+        namesDish(clause, line, lines),
+      );
+      return (
+        asked ||
+        (swap !== null &&
+          (namesDish(swap.out, line, lines) ||
+            wholeCart(swap.out) ||
+            (lines.length === 1 && pointsOnly(swap.out))))
+      );
     }
     const pointed = clausesAsking(message, "update").some(
       (clause) => namesDish(clause, line, lines) || (lines.length === 1 && namesNothing(clause)),
@@ -363,8 +472,8 @@ export function createTurn(options: {
   }
 
   /** Tries the change and undoes it, so only a change that would go through is offered. */
-  async function rehearse(call: Call): Promise<ToolOutcome> {
-    const calls = [...held, call];
+  async function rehearse(call: Call, after: Call[] = held): Promise<ToolOutcome> {
+    const calls = [...after, call];
     const results = await inTransaction(ctx, calls, requestId, budget, false, undefined, keep);
     return results.at(-1)!.outcome;
   }
@@ -384,7 +493,10 @@ export function createTurn(options: {
       offered = { ...call, input: { ...call.input, accept_unchecked_allergens: true } };
       outcome = await rehearse(offered);
     }
-    if (!outcome.ok) return refused(outcome.failure);
+    if (!outcome.ok) {
+      if (call.tool === "add_to_cart") failedAdd = outcome.failure.error;
+      return refused(outcome.failure);
+    }
     const offer = offerFor(offered, outcome.data, before, ending);
     if (held.length === 0) heldVersion = cart?.version;
     if (!held.some((other) => other.offer === offer)) held.push({ ...offered, offer });
@@ -394,6 +506,19 @@ export function createTurn(options: {
     };
   }
 
+  /** Holds a call, and with it any removal that was waiting for its replacement. */
+  async function holdAll(call: Call): Promise<object> {
+    const waiting = staged.splice(0);
+    if (waiting.length === 0) return hold(call);
+    const mark = held.length;
+    for (const removal of waiting) await hold(removal);
+    const moved = held.length;
+    const result = await hold(call);
+    // A removal is never offered alone because its replacement can't be added.
+    if (call.tool === "add_to_cart" && held.length === moved) held.splice(mark);
+    return result;
+  }
+
   async function handle(tool: Tool, asked: Input): Promise<object> {
     let input = asked;
     // Whether or not the model passed them, this order's allergens are left out of what it sees.
@@ -401,8 +526,16 @@ export function createTurn(options: {
       const passed = (asked.exclude_allergens as string[] | undefined) ?? [];
       input = { ...asked, exclude_allergens: [...new Set([...avoid, ...passed])].slice(0, 20) };
     }
-    if (tool.name === "preview_order" && held.length > 0) {
-      return { error: "The user has to confirm the change first.", code: "CONFIRM_FIRST" };
+    if (tool.name === "preview_order") {
+      previewTried = true;
+      if (held.length > 0) {
+        const then = previewWanted ? " The app will preview it after that." : "";
+        const error = `The user has to confirm the change first.${then}`;
+        return { error, code: "CONFIRM_FIRST" };
+      }
+      if (staged.length > 0) {
+        return { error: "Add the replacement first.", code: "CONFIRM_FIRST" };
+      }
     }
     const changing = CHANGING.has(tool.name);
     const adding = tool.name === "add_to_cart";
@@ -413,33 +546,56 @@ export function createTurn(options: {
       (held.length === 0 &&
         !(adding && added.has(input.dish_id)) &&
         (await saidByUser(tool.name, input)));
-    if (!direct) return hold({ tool: tool.name, input });
+    const call = { tool: tool.name, input };
+    if (!direct) return holdAll(call);
+
+    const removal = changing && isRemoval(call);
+    if (removal && substituting && !replaced && !(await replacementInCart(input.dish_id))) {
+      const trial = await rehearse(call, staged);
+      if (!trial.ok) return refused(trial.failure);
+      staged.push(call);
+      return {
+        staged: true,
+        message:
+          "Not removed yet. It happens together with the replacement, so nothing is lost " +
+          "if that is refused. Call add_to_cart now.",
+      };
+    }
 
     let outcome: ToolOutcome;
+    /** The removals that ran in the same transaction as this add. */
+    let withIt: Call[] = [];
     if (changing) {
-      const call = { tool: tool.name, input };
-      [{ outcome }] = await inTransaction(ctx, [call], requestId, budget, true, undefined, keep);
-    } else if (tool.name === "preview_order" && budget !== null) {
-      // The stated budget is passed whether or not the model did, and never a looser one.
-      const cap = Math.min((input.budget as number | undefined) ?? budget, budget);
-      outcome = await runTool(tool, ctx, { ...input, budget: cap }, requestId);
-    } else if (tool.name === "preview_order" && cleared) {
-      // The model may still be passing the budget the user has just dropped.
-      const rest = { ...input };
-      delete rest.budget;
-      outcome = await runTool(tool, ctx, rest, requestId);
+      withIt = adding ? [...staged] : [];
+      const results = await inTransaction(
+        ctx,
+        [...withIt, call],
+        requestId,
+        budget,
+        true,
+        undefined,
+        keep,
+      );
+      outcome = results.at(-1)!.outcome;
+    } else if (tool.name === "preview_order") {
+      outcome = await previewWith(ctx, requestId, input, budget, cleared);
     } else {
       outcome = await runTool(tool, ctx, input, requestId);
     }
     if (!outcome.ok) {
       const unchecked = outcome.failure.code === "UNCHECKED_ALLERGENS";
-      return unchecked && changing
-        ? hold({ tool: tool.name, input })
-        : refused(outcome.failure);
+      if (unchecked && changing) return holdAll(call);
+      if (adding) failedAdd = outcome.failure.error;
+      return refused(outcome.failure);
     }
     for (const dish of dishesIn(outcome.data)) seen.set(dish.dish_id, dish);
-    if (adding) added.add(input.dish_id);
-    if (tool.name === "clear_cart") emptied = true;
+    if (adding) {
+      added.add(input.dish_id);
+      replaced = true;
+      staged.splice(0, withIt.length);
+    }
+    if (changing && tool.name !== "cancel_order") changed = true;
+    if ([...withIt, call].some((done) => done.tool === "clear_cart")) emptied = true;
     if (changing && tool.name !== "cancel_order" && preview) {
       preview = null;
       lapsed = true;
@@ -464,6 +620,34 @@ export function createTurn(options: {
       return result;
     },
 
+    /**
+     * Ends the turn once the model is done. Returns the preview the app ran itself, when the
+     * message asked for one after a change and the model never tried.
+     */
+    async settle(): Promise<{ input: object; outcome: ToolOutcome } | null> {
+      await queue;
+      if (staged.length > 0) {
+        staged.length = 0;
+        unremoved = "Nothing was removed, since no replacement was added.";
+      }
+      // Nor is a held removal offered alone when the add beside it was refused.
+      const adding = held.some((call) => call.tool === "add_to_cart");
+      if (failedAdd && !replaced && !adding) {
+        const kept = held.filter((call) => !isRemoval(call));
+        if (kept.length < held.length) unremoved = `Nothing was removed: ${failedAdd}`;
+        held.splice(0, held.length, ...kept);
+      }
+      if (!previewWanted || previewTried || !changed || held.length > 0) return null;
+      const outcome = await previewWith(ctx, requestId, {}, budget, cleared);
+      if (outcome.ok) {
+        preview = outcome.data as unknown as PreviewData;
+        lapsed = false;
+      } else {
+        refused(outcome.failure);
+      }
+      return { input: {}, outcome };
+    },
+
     /** Whether the model should stop here: there is a question for the user. */
     get finished() {
       const waiting = held.some(
@@ -474,8 +658,7 @@ export function createTurn(options: {
 
     /** What to remember: the offer a "yes" would accept, and the dishes the reply named. */
     memory(reply: string): Memory {
-      const said = words(reply);
-      const named = [...seen.values()].filter((dish) => saysName(said, dish.name)).slice(0, 10);
+      const named = namedIn(reply, [...seen.values()]);
       if (held.length > 0) {
         const calls = held.map(({ tool, input }) => ({ tool, input }));
         return {
@@ -484,6 +667,7 @@ export function createTurn(options: {
             calls,
             cart_version: heldVersion,
             ...(keep.length > 0 && { keep }),
+            ...(previewWanted && !onlyCancels(calls) && { then_preview: true }),
           },
           shown: named,
         };
@@ -500,7 +684,8 @@ export function createTurn(options: {
     question(): string | null {
       if (held.length > 0) {
         const offers = held.map((call) => call.offer).join(", then ");
-        return `${offers[0].toUpperCase()}${offers.slice(1)}? Reply yes.`;
+        const then = previewWanted && !onlyCancels(held) ? ", and I'll show the preview" : "";
+        return `${offers[0].toUpperCase()}${offers.slice(1)}? Reply yes${then}.`;
       }
       if (preview) return previewQuestion(preview);
       return lapsed
@@ -511,6 +696,7 @@ export function createTurn(options: {
     /** What the app has to say itself: an allergy rule that ended, or what the budget stopped. */
     notice(said = ""): string | null {
       const notes: string[] = [];
+      if (unremoved) notes.push(unremoved);
       if (emptied && ending.length > 0) {
         notes.push(`With the cart emptied, I've stopped avoiding ${ending.join(", ")}.`);
       }

@@ -111,7 +111,10 @@ function hasCue(clause: string[], change: Change): boolean {
     const cue = match[0];
     const before = text.slice(0, match.index);
     const through = before + cue;
-    if (ABOUT.test(through) || INFO_NEXT.test(text.slice(through.length + 1))) return false;
+    const rest = text.slice(through.length + 1);
+    // "Take option 2" picks a dish. "See the options" asks about them.
+    const picking = /^(?:(?:the|me) )?(?:option|number) [1-9](?: |$)/.test(rest);
+    if (ABOUT.test(through) || (!picking && INFO_NEXT.test(rest))) return false;
     if (cue === "order" && NOUN_ORDER.test(before)) return false;
     const soft = change === "add" && cue !== "add" && cue !== "buy";
     if (soft && PRICE_TALK.test(text)) return false;
@@ -438,4 +441,232 @@ export function readAllergies(message: string): Allergies | null {
   const lifted = [...lift].filter((word) => !add.has(word));
   if (add.size === 0 && lifted.length === 0 && !liftAll) return null;
   return { add: [...add], lift: liftAll ? "all" : lifted };
+}
+
+// Approving an offer. The words are a closed list, so a reply that says anything else, such as a
+// dish or a new wish, accepts nothing.
+
+/** What was offered: an order to place, or held calls by tool name. */
+export type Offered = "order" | string[];
+
+export interface Approval {
+  /** They said not to place an order. */
+  noOrder: boolean;
+  /** Their words ask for the order preview as well. */
+  preview: boolean;
+}
+
+const APPROVAL_WORDS = new Set([
+  ...["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "absolutely", "definitely", "confirm"],
+  ...["confirmed", "go", "ahead", "proceed", "do", "it", "that", "this", "them", "make", "place"],
+  ...["order", "swap", "replacement", "change", "add", "remove", "replace", "switch", "clear"],
+  ...["empty", "cancel", "update", "show", "preview", "checkout", "check", "out", "the", "my"],
+  ...["a", "an", "i", "id", "would", "like", "want", "to", "lets", "let", "us", "me", "for", "of"],
+  ...["course", "now", "please", "pls", "thanks", "thank", "you", "then", "just", "only"],
+  ...["existing", "current", "pending", "cart", "basket", "happen", "looks", "sounds", "good"],
+  ...["great", "perfect", "fine", "thats", "right", "haan", "han", "ha", "ji", "kar", "karo"],
+  ...["kardo", "theek", "thik", "hai", "sahi", "abhi", "हाँ", "हां", "जी", "करो", "कर", "दो"],
+]);
+
+/** At least one part of the reply has to say yes in one of these ways. */
+const AFFIRMS =
+  / (?:yes|yeah|yep|yup|sure|absolutely|definitely|confirm|confirmed|proceed|go ahead|of course|(?:do|make) (?:it|that|this|the (?:swap|change|replacement))|(?:place|order) (?:it|the order|my order|order|this order|that order)|(?:add|swap|replace|remove|clear|cancel) (?:it|that|them|this)|haan|han|kar do|kardo|हाँ|हां) /;
+
+/** A part that only says not to order: "but do not place the order". */
+const NO_ORDER =
+  /^(?:(?:please|pls|just|only|so|also) )*(?:(?:do not|dont|not|never|without) (?:(?:yet|actually) )?(?:place|placing|order|ordering|checkout|check out|checking out|buy|buying|send|sending|confirm(?:ing)?(?= (?:the |my )?order))(?: (?:the|my|a|an|this|that|it|order|anything|yet|now|just|please|pls|for|me))*|(?:abhi )?(?:order|place) (?:abhi )?(?:mat|nahi|nahin)(?: (?:karo|karna|kar|kariye|abhi))*)$/;
+
+/** Whether the verbs in a reply fit what was offered: "yes, cancel it" doesn't accept an add. */
+function fits(said: Set<string>, offered: Offered): boolean {
+  const none = (verbs: string[]) => !verbs.some((verb) => said.has(verb));
+  const adding = ["add", "swap", "replace", "switch", "replacement"];
+  const looking = ["show", "preview", "checkout", "check"];
+  if (offered === "order") {
+    const other = ["remove", "clear", "empty", "cancel", "change", "update"];
+    return none([...adding, ...other, ...looking]);
+  }
+  const has = (...tools: string[]) => tools.some((tool) => offered.includes(tool));
+  if (offered.every((tool) => tool === "cancel_order")) {
+    const other = [...adding, "remove", "clear", "empty", "place", ...looking];
+    // "Cancel my order" is about the offer. "Order kar do" is not.
+    return none(other) && (said.has("cancel") || !said.has("order"));
+  }
+  return (
+    (has("add_to_cart") || none(adding)) &&
+    (has("remove_from_cart", "clear_cart", "update_cart_item") || none(["remove"])) &&
+    (has("clear_cart") || none(["clear", "empty"])) &&
+    (has("cancel_order") || none(["cancel"]))
+  );
+}
+
+/**
+ * Reads a reply to an offer. Null means it accepts nothing. An exact yes does, and so does a
+ * longer one made only of approving words, with at most "don't place the order" added.
+ */
+export function readApproval(message: string, offered: Offered): Approval | null {
+  const said = new Set<string>();
+  let noOrder = false;
+  let affirmed = isCleanYes(message);
+  if (affirmed) {
+    for (const word of words(message)) said.add(word);
+  } else {
+    if (message.includes("?")) return null;
+    const parts = lower(message)
+      // "Yes don't place the order" is two things, comma or not.
+      .replace(/\b(do not|dont|never|without)\b/g, ", $1")
+      .split(/[,.;!\n]+|\b(?:but|and|lekin|magar)\b/)
+      .map(words)
+      .filter((part) => part.length > 0);
+    for (const part of parts) {
+      const text = part.join(" ");
+      if (NO_ORDER.test(text)) {
+        noOrder = true;
+        continue;
+      }
+      if (!part.every((word) => APPROVAL_WORDS.has(word))) return null;
+      affirmed ||= AFFIRMS.test(` ${text} `);
+      for (const word of part) said.add(word);
+    }
+  }
+  if (!affirmed) return null;
+  // Turning an order down needs no more care than that.
+  if (noOrder && offered === "order") return { noOrder, preview: false };
+  if (!fits(said, offered)) return null;
+  const asksToOrder = ["place", "order", "preview", "checkout"].some((word) => said.has(word));
+  const cart = offered !== "order" && !offered.every((tool) => tool === "cancel_order");
+  return { noOrder, preview: cart && !noOrder && asksToOrder };
+}
+
+// What else one message asks for.
+
+/** A sentence that can ask for something: not a question, unless it is put as a request. */
+const requests = (message: string) =>
+  (message.match(/[^.!?\n]+[.!?\n]*/g) ?? []).filter(
+    (sentence) => !sentence.includes("?") || POLITE.test(words(sentence).join(" ")),
+  );
+
+const PREVIEW =
+  /\b(?:preview|checkout|check out|place (?:(?:the|my|this|that|an) )?order|place it|order summary)\b/g;
+
+/** Whether the message asks to see the order preview, perhaps after a change. */
+export function wantsPreview(message: string): boolean {
+  if (READ_ONLY.test(words(message).join(" "))) return false;
+  return requests(message)
+    .flatMap(clausesOf)
+    .some((clause) => {
+      const text = clause.join(" ");
+      const asking = /^(?:what|whats|which|how|why|when|where|who|is|are|does|did|kya|kitna)\b/;
+      if (asking.test(text) || clause.includes("later")) return false;
+      return [...text.matchAll(PREVIEW)].some((match) => {
+        const before = text.slice(0, match.index).split(" ");
+        return !before.some((word) => NEGATORS.has(word) || HINDI_NEGATORS.has(word));
+      });
+    });
+}
+
+/** What a substitution takes out and puts in, as the words said for each. */
+export interface Swap {
+  out: string[];
+  into: string[];
+}
+
+const SWAP_CUE = /(?:^| )(replace|swap|switch|exchange|instead of|ki jagah)(?= |$)/;
+
+export const saysSwap = (clause: string[]) => SWAP_CUE.test(clause.join(" "));
+
+function swapParts(cue: string, before: string, after: string): [out: string, into: string] {
+  if (cue === "ki jagah") return [before, after];
+  if (cue === "instead of") {
+    // "add idli instead of dosa", or "instead of dosa add idli".
+    if (!/^(?:(?:please|pls|so|and|ok|okay|hey|hi|genie) ?)*$/.test(before)) return [after, before];
+    const verb = after.match(/(?:^| )(?:add|get|give me|order|i want|i will have|ill have|have) /);
+    return verb ? [after.slice(0, verb.index), after.slice(verb.index)] : [after, ""];
+  }
+  const rest = after.replace(/^out /, "");
+  if (cue === "swap" && rest.startsWith("in ")) {
+    const [, into, out] = rest.slice(3).match(/^(.*?) (?:for|instead of) (.*)$/) ?? [];
+    return into === undefined ? ["", rest.slice(3)] : [out, into];
+  }
+  const parts =
+    rest.match(/^(.*?)(?:^| )(?:with|instead of)(?= |$)(.*)$/) ??
+    rest.match(/^(.*?)(?:^| )(?:for|by|to)(?= |$)(.*)$/);
+  return parts ? [parts[1], parts[2]] : [rest, ""];
+}
+
+/** "Swap X for Y", "replace with Y". Null if the message doesn't clearly ask for a swap. */
+export function readSwap(message: string): Swap | null {
+  if (READ_ONLY.test(words(message).join(" "))) return null;
+  for (const sentence of requests(message)) {
+    const tokens = words(sentence.replace(/(\d),(?=\d{3})/g, "$1"));
+    const text = tokens.join(" ");
+    const cue = text.match(SWAP_CUE);
+    if (!cue || isQuestion(tokens) || UNSETTLED.test(text)) continue;
+    const before = text.slice(0, cue.index).trim();
+    if (ABOUT.test(`${before} ${cue[1]}`) || before.split(" ").some((w) => NEGATORS.has(w))) {
+      continue;
+    }
+    const after = text.slice(cue.index! + cue[0].length).trim();
+    const [out, into] = swapParts(cue[1], before, after);
+    // "Switch to Hindi" takes nothing out.
+    if (cue[1] === "switch" && words(out).length === 0) continue;
+    return { out: words(out), into: words(into) };
+  }
+  return null;
+}
+
+const POINTING = ["it", "that", "this", "them", "these", "those", "the", "my", "current", "one"];
+const WHOLE = ["cart", "basket", "everything", "all"];
+const AROUND = new Set([...POINTING, ...WHOLE, "item", "dish", "items", "dishes", "of", "in"]);
+
+/** The part taken out names nothing: "replace it with...", "replace with...". */
+export const pointsOnly = (out: string[]) =>
+  out.every((word) => [...POINTING, "item", "dish"].includes(word));
+
+/** The part taken out is the whole cart. */
+export const wholeCart = (out: string[]) =>
+  out.some((word) => WHOLE.includes(word)) && out.every((word) => AROUND.has(word));
+
+const ORDINALS = new Map([
+  ...[["first", 0], ["1st", 0], ["pehla", 0], ["pahla", 0], ["second", 1], ["2nd", 1]],
+  ...[["doosra", 1], ["dusra", 1], ["third", 2], ["3rd", 2], ["teesra", 2], ["tisra", 2]],
+  ...[["fourth", 3], ["4th", 3], ["fifth", 4], ["5th", 4]],
+] as [string, number][]);
+/** What may follow "first" for it to mean a place in a list. */
+const AFTER_ORDINAL = new Set([
+  ...["one", "dish", "option", "item", "wala", "wali", "please", "pls", "too", "and", "to"],
+]);
+
+/** Which of the dishes last listed is meant, counting from 0: "the second one", "option 2". */
+export function readOrdinal(clause: string[]): number | null {
+  for (const [i, word] of clause.entries()) {
+    const at = ORDINALS.get(word);
+    const next = clause[i + 1];
+    if (at !== undefined && (next === undefined || AFTER_ORDINAL.has(next))) return at;
+    if ((word === "option" || word === "number") && /^[1-9]$/.test(next ?? "")) {
+      return Number(next) - 1;
+    }
+  }
+  return null;
+}
+
+export const nameKey = (name: string) => nameWords(name).join(" ");
+
+/**
+ * The dish names a text says, in the order it says them. "Idli Sambar (Combo)" can be said with
+ * or without its bracket. Where two fit, the longer one wins.
+ */
+export function namesInOrder(text: string[], names: string[]): string[] {
+  const parts = names
+    .flatMap((name) => [words(name), nameWords(name)])
+    .filter((part) => part.length > 0)
+    .sort((a, b) => b.length - a.length);
+  const found: string[] = [];
+  for (let i = 0; i < text.length; ) {
+    const match = parts.find((part) =>
+      part.every((word, j) => i + j < text.length && same(text[i + j], word)),
+    );
+    if (match && !found.includes(match.join(" "))) found.push(match.join(" "));
+    i += match?.length ?? 1;
+  }
+  return found;
 }
