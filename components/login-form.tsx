@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type SubmitEvent } from "react";
+import styles from "@/app/login/login.module.css";
 import { api, fullLoad, messageOf } from "@/lib/web/api";
 
 type Problems = Partial<Record<"email" | "password", string>>;
@@ -37,14 +38,14 @@ function Eye({ off }: { off: boolean }) {
   );
 }
 
-const LABEL = "mb-1.5 block text-sm font-medium text-cream";
-
 export function LoginForm() {
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [problems, setProblems] = useState<Problems>({});
+  /** "Forgot password?" was asked for. There is no reset yet, and it says so. */
+  const [forgot, setForgot] = useState(false);
   // Set at once, so a second Enter in the same moment sends nothing.
   const sending = useRef(false);
 
@@ -54,6 +55,7 @@ export function LoginForm() {
     setShown(false);
     setProblem(undefined);
     setProblems({});
+    setForgot(false);
   }
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -90,21 +92,12 @@ export function LoginForm() {
     setProblems((current) => ({ ...current, [name]: undefined }));
 
   return (
-    <form
-      onSubmit={submit}
-      method="post"
-      noValidate
-      className="card w-full max-w-md space-y-3.5 sm:space-y-4 sm:!p-8"
-    >
-      <div>
-        <h2 className="font-display text-2xl font-semibold text-cream sm:text-3xl">
-          {signup ? "Create your account" : "Welcome back"}
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          {signup ? "Sign up to start ordering." : "Log in to your Twiggy account."}
-        </p>
-      </div>
-      <div className="flex gap-4 border-b border-line text-sm">
+    <form onSubmit={submit} method="post" noValidate className={`${styles.card} enter`}>
+      <h2 className={styles.title}>{signup ? "Create your account" : "Welcome back"}</h2>
+      <p className={styles.subtitle}>
+        {signup ? "Sign up to start ordering." : "Log in to your Twiggy account."}
+      </p>
+      <div className={styles.tabs}>
         {[false, true].map((mode) => (
           <button
             key={String(mode)}
@@ -112,24 +105,19 @@ export function LoginForm() {
             aria-pressed={signup === mode}
             disabled={busy}
             onClick={() => choose(mode)}
-            className={`-mb-px cursor-pointer border-b-2 px-5 pb-2.5 transition-colors
-              disabled:cursor-not-allowed ${
-                signup === mode
-                  ? "border-amber font-semibold text-cream"
-                  : "border-transparent text-muted hover:text-white"
-              }`}
+            className={styles.tab}
           >
             {mode ? "Sign up" : "Log in"}
           </button>
         ))}
       </div>
-      <div>
-        <label htmlFor="email" className={LABEL}>
+      <div className={styles.field}>
+        <label htmlFor="email" className={styles.label}>
           Email address
         </label>
         <input
           id="email"
-          className="field py-2.5"
+          className={styles.input}
           name="email"
           type="email"
           autoComplete="email"
@@ -142,19 +130,19 @@ export function LoginForm() {
           onChange={edited("email")}
         />
         {problems.email && (
-          <p id="email-problem" className="mt-1.5 text-xs text-coral">
+          <p id="email-problem" className={styles.error}>
             {problems.email}
           </p>
         )}
       </div>
-      <div>
-        <label htmlFor="password" className={LABEL}>
+      <div className={styles.field}>
+        <label htmlFor="password" className={styles.label}>
           Password
         </label>
-        <div className="relative">
+        <div className={styles.control}>
           <input
             id="password"
-            className="field py-2.5 pr-12"
+            className={`${styles.input} ${styles.password}`}
             name="password"
             type={shown ? "text" : "password"}
             autoComplete={signup ? "new-password" : "current-password"}
@@ -174,36 +162,47 @@ export function LoginForm() {
             aria-label={shown ? "Hide password" : "Show password"}
             aria-controls="password"
             onClick={() => setShown(!shown)}
-            className="absolute inset-y-1 right-1 cursor-pointer rounded-lg px-2.5 text-muted
-              hover:text-white"
+            className={styles.eye}
           >
             <Eye off={shown} />
           </button>
         </div>
+      </div>
+      <div className={styles.row}>
         {problems.password ? (
-          <p id="password-problem" className="mt-1.5 text-xs text-coral">
+          <p id="password-problem" className={styles.rowError}>
             {problems.password}
           </p>
         ) : (
           signup && (
-            <p id="password-rule" className="mt-1.5 text-xs text-muted">
+            <p id="password-rule" className={styles.rule}>
               At least 8 characters.
             </p>
           )
         )}
+        {!signup && (
+          <button
+            type="button"
+            aria-expanded={forgot}
+            onClick={() => setForgot(!forgot)}
+            className={`${styles.link} ${styles.forgot}`}
+          >
+            Forgot password?
+          </button>
+        )}
       </div>
+      {forgot && (
+        <p role="status" className={styles.note}>
+          Password reset isn&apos;t available yet. You can sign up with a different email.
+        </p>
+      )}
       {problem && (
-        <p role="alert" className="problem">
+        <p role="alert" className={styles.problem}>
           {problem}
         </p>
       )}
-      <button type="submit" className="btn-primary !rounded-lg w-full py-3 text-base" disabled={busy}>
-        {busy && (
-          <span
-            aria-hidden
-            className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
-          />
-        )}
+      <button type="submit" className={styles.submit} disabled={busy}>
+        {busy && <span aria-hidden className={styles.spinner} />}
         {busy
           ? signup
             ? "Creating account…"
@@ -212,15 +211,9 @@ export function LoginForm() {
             ? "Create account"
             : "Log in"}
       </button>
-      <p className="text-center text-sm text-cream">
+      <p className={styles.footer}>
         {signup ? "Already have an account?" : "New to Twiggy?"}{" "}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => choose(!signup)}
-          className="cursor-pointer text-amber underline underline-offset-4 hover:brightness-110
-            disabled:cursor-not-allowed"
-        >
+        <button type="button" disabled={busy} onClick={() => choose(!signup)} className={styles.link}>
           {signup ? "Log in" : "Create an account"}
         </button>
       </p>

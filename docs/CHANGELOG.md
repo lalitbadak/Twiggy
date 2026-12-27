@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-28: login screen matched to a supplied mock
+
+- `/login` follows the supplied 1020×622 mock: the food photo, the Newsreader serif (self-hosted by Next, no new package) and the form card. From 900px wide and 500px tall, every size scales from the mock. Smaller screens stack, and a phone on its side splits into two columns.
+- `public/images/thali.webp` is now a crop of the mock's food and replaces the CC0 dosa photo. The crop is 537 source pixels wide, so it is soft on large screens.
+- "Forgot password?" is new. There is no password reset, and pressing it says so.
+- A password problem now shows in the row under the box. The Safety Strip stays, although the mock has none.
+- Sign-up, log-in, validation and redirects are unchanged.
+- `typecheck`, `lint`, `test` (1334 passed) and `build` passed, `e2e/app.spec.ts` passed 16 of 16, and headless Chromium covered 34 screen sizes in four form states and 34 behaviour checks. No sideways overflow or console errors. A 320×568 phone scrolls a little, as do small sideways phones showing an error or note. No real phone, Safari or Firefox was used.
+
 ## 2026-12-28: voice rate limit, eval billing guard and docs
 
 - `POST /api/tts` allows 20 voice replies an hour per user, then answers 429 and the browser's own voice reads.
