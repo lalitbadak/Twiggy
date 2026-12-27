@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-28: live ElevenLabs check
+
+- The key was given the Speech to Text and Text to Speech permissions. Both calls then returned 200 through the real handlers on an in-memory database: `scribe_v2` with a computer-made clip, and `eleven_flash_v2_5` with one short reply.
+- Scribe wrote the Hinglish clip as "दो पनीर टिक्का प्लीज। मुझे peanut allergy है", and the allergy reader read peanut from it.
+- `.env.example` now mentions voice input as well as voice replies.
+- Not checked: voice on the live site, or a real microphone.
+
 ## 2026-12-28: scribe_v2, and English allergy words in Devanagari
 
 - `/api/stt` uses `scribe_v2` alone. `scribe_v1` is no longer tried.
