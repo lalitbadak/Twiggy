@@ -1,9 +1,12 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { addItem } from "@/lib/commerce/cart";
 import { readSettings, travelMinutes, withinOpeningHours } from "@/lib/commerce/delivery";
 import { restaurantColumns } from "@/lib/commerce/safety";
 import { getMenu, searchRestaurants } from "@/lib/commerce/search";
 import type { SearchInput } from "@/lib/commerce/types";
 import type { Db } from "@/lib/db";
+import { users } from "@/lib/db/schema";
 import {
   codeOf,
   contextFor,
@@ -318,5 +321,67 @@ describe("delivery rules", () => {
     expect(travelMinutes(here, here)).toBe(0);
     // 0.09 degrees of latitude is very close to 10 km.
     expect(travelMinutes(here, { lat: 13.058, lng: 77.5871 })).toBe(31);
+  });
+});
+
+describe("a restaurant that is only in another city (F-09)", () => {
+  const ELSEWHERE =
+    "Green Cafe 77 is in Pune, but your profile city is Bengaluru. To order from there, " +
+    "change your city and delivery address in your profile.";
+
+  it("says where it is and how to order there, and leaves the profile alone", async () => {
+    const user = await createUser(db);
+    const data = unwrap(
+      await searchRestaurants(contextFor(db, user), { query: "Green Cafe 77" }),
+    );
+    expect(data.restaurants).toEqual([]);
+    expect(data.no_match).toEqual({
+      filter: "query",
+      message: `Nothing in Bengaluru matches "Green Cafe 77". ${ELSEWHERE}`,
+    });
+    const [after] = await db.select().from(users).where(eq(users.id, user.id));
+    expect(after).toMatchObject({ city: "Bengaluru", address: user.address });
+  });
+
+  it("claims nothing about a restaurant that doesn't exist", async () => {
+    for (const query of ["Green Cafe 999", "Moonlight Diner"]) {
+      const data = await searchAs({}, { query });
+      expect(data.no_match?.message).toBe(`Nothing in Bengaluru matches "${query}".`);
+    }
+  });
+
+  it("says nothing of other cities when the user's own has the name", async () => {
+    const data = await searchAs({}, { query: "Green Cafe" });
+    expect(data.restaurants.map((r) => r.restaurant_id)).toEqual(["R103"]);
+    expect(data.no_match).toBeNull();
+  });
+
+  it("names each city when two others have it", async () => {
+    const data = await searchAs({ city: "Mumbai" }, { query: "Green Cafe" });
+    expect(data.no_match?.message).toContain(
+      "Green Cafe 77 is in Pune and Green Cafe 103 is in Bengaluru, but your profile city is Mumbai.",
+    );
+  });
+
+  it("says it too when the other city was asked for, and still refuses", async () => {
+    const ctx = contextFor(db, await createUser(db));
+    const result = await searchRestaurants(ctx, { city: "Pune", query: "Green Cafe 77" });
+    expect(result).toMatchObject({
+      ok: false,
+      code: "OTHER_CITY",
+      message: `You can only order from restaurants in Bengaluru. ${ELSEWHERE}`,
+    });
+  });
+
+  it("gives the same guidance on its menu, and the cart still refuses it", async () => {
+    const ctx = contextFor(db, await createUser(db));
+    const menu = unwrap(await getMenu(ctx, { restaurant_id: "R077" }));
+    expect(menu.restaurant.orderable).toBe(false);
+    expect(menu.restaurant.unavailable[0].reason).toBe(
+      "Green Cafe 77 is in Pune and does not deliver to Bengaluru. To order from it, change " +
+        "your city and delivery address in your profile.",
+    );
+    const added = await addItem(ctx, { dish_id: menu.items[0].dish_id });
+    expect(added).toMatchObject({ ok: false, code: "OTHER_CITY" });
   });
 });

@@ -85,6 +85,16 @@ describe("the grounding rules", () => {
     expect(rules).toContain("no payments and has no refunds");
   });
 
+  it("says where an other-city restaurant is, and never moves the user there (F-09)", () => {
+    expect(rules).toContain("tell the user which city it is in, that their profile city is Mumbai");
+    expect(rules).toContain("changing their city and delivery address on the Profile page");
+    expect(rules).toContain("You cannot change either.");
+  });
+
+  it("asks for no Markdown tables or links (F-11)", () => {
+    expect(rules).toContain("Never use Markdown tables or Markdown links.");
+  });
+
   it("forbids inventing a name for the user", () => {
     expect(rules).toContain("holds no name for the user. Never invent one.");
   });

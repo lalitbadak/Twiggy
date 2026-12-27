@@ -32,6 +32,7 @@ import {
 import {
   atomically,
   cancelInput,
+  confirmationInput,
   listOrdersInput,
   ok,
   parseInput,
@@ -41,6 +42,7 @@ import {
   trackInput,
   type CancelInput,
   type CommerceContext,
+  type ConfirmationInput,
   type ListOrdersInput,
   type PlaceInput,
   type PreviewInput,
@@ -159,6 +161,39 @@ export async function previewOrder(
     // A refusal rolls back only the attempt inside, so the voiding stands.
     return atomically<PreviewData>(tx, (attempt) => issuePreview({ ...ctx, db: attempt }, input));
   });
+}
+
+export interface ConfirmationStatus {
+  confirmation_id: string;
+  /** Unused, unexpired and not voided by a later preview attempt. */
+  live: boolean;
+}
+
+/**
+ * Whether the user's confirmation could still be used, so the web app can take a dead Confirm
+ * button away. It only reads, and once an id is dead it stays dead. place_order checks it all
+ * again.
+ */
+export async function confirmationStatus(
+  ctx: CommerceContext,
+  input: ConfirmationInput,
+): Promise<Result<ConfirmationStatus>> {
+  const parsed = parseInput(confirmationInput, input);
+  if (!parsed.ok) return parsed;
+  const { confirmation_id } = parsed.data;
+  if (!isRecordId(confirmation_id)) return ok({ confirmation_id, live: false });
+  const [row] = await ctx.db
+    .select({ id: orderConfirmations.id })
+    .from(orderConfirmations)
+    .where(
+      and(
+        eq(orderConfirmations.id, confirmation_id),
+        eq(orderConfirmations.userId, ctx.user.id),
+        isNull(orderConfirmations.usedAt),
+        gt(orderConfirmations.expiresAt, ctx.now ?? new Date()),
+      ),
+    );
+  return ok({ confirmation_id, live: row !== undefined });
 }
 
 async function issuePreview(

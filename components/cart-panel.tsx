@@ -3,9 +3,9 @@
 // The cart, its preview and the Confirm button. Confirm is the user's own click, so it places
 // the order through the REST API. Genie never places one by itself.
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
-import type { OrderView, PreviewData } from "@/lib/commerce/orders";
+import type { ConfirmationStatus, OrderView, PreviewData } from "@/lib/commerce/orders";
 import { api, messageOf } from "@/lib/web/api";
 import {
   allergenLabel,
@@ -30,6 +30,9 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
   /** A preview whose Confirm was sent. Placed or refused, it can't be used again. */
   const [spent, setSpent] = useState<string>();
   const [largeAsked, setLargeAsked] = useState<string>();
+  /** The last preview the server answered for, and the last one it called dead. */
+  const [checked, setChecked] = useState<string>();
+  const [dead, setDead] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [kept, setProblem] = useState<CartProblem>();
   const view = cart.data;
@@ -46,9 +49,26 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
 
   // The clock only has to move when a preview runs out.
   const clock = useClock(preview?.expires_at);
-  const state = preview && view ? previewState(preview, view, clock) : undefined;
+  const state = preview && view ? previewState(preview, view, clock, dead) : undefined;
   const current = state === "current";
   const unavailable = view?.items.length ? (view.restaurant?.unavailable ?? []) : [];
+
+  // A later preview attempt, here, in chat or over MCP, voids this one without changing the
+  // cart, so only the server knows. It is asked again each time the cart is fetched.
+  const shownId = preview?.confirmation_id;
+  useEffect(() => {
+    if (!shownId || busy) return;
+    api<ConfirmationStatus>(
+      `/api/orders/preview?confirmation_id=${encodeURIComponent(shownId)}`,
+    ).then(
+      (status) => {
+        setChecked(status.confirmation_id);
+        if (!status.live) setDead(status.confirmation_id);
+      },
+      // No answer: leave the button usable. Placing the order checks everything again.
+      () => setChecked(shownId),
+    );
+  }, [shownId, view, busy]);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -209,7 +229,7 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
           )}
           <button
             className="btn-primary mt-3 w-full"
-            disabled={busy}
+            disabled={busy || checked !== preview.confirmation_id}
             {...deliberate(() => confirm(preview))}
           >
             {largeAsked === preview.confirmation_id ? "Yes, place " : "Confirm order · "}
@@ -220,9 +240,13 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
 
       {view && view.items.length > 0 && !current && (
         <>
-          {(state === "changed" || state === "expired") && (
+          {(state === "changed" || state === "expired" || state === "replaced") && (
             <p className="mt-3 text-xs text-coral">
-              {state === "expired" ? "That preview expired." : "Your cart or profile changed."}{" "}
+              {state === "expired"
+                ? "That preview expired."
+                : state === "replaced"
+                  ? "That preview is no longer valid."
+                  : "Your cart or profile changed."}{" "}
               Preview it again.
             </p>
           )}

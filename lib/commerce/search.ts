@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import type { Db } from "../db";
 import { dishes, restaurants } from "../db/schema";
 import { canonicalCity, type City } from "./cities";
 import { deliveryPoint, resolveSettings, travelMinutes } from "./delivery";
@@ -107,6 +108,28 @@ function containsWords(text: string, wanted: string): boolean {
   );
 }
 
+/** More matches than this and the words name a kind of place, not one restaurant. */
+const MOST_NAMED = 3;
+
+/**
+ * Where the restaurant asked for is, when the user's own city has none by that name. It only
+ * says so: ordering stays in the profile's city.
+ */
+async function namedElsewhere(db: Db, query: string, city: City): Promise<string | null> {
+  const all = await db
+    .select({ name: restaurants.name, city: restaurants.city })
+    .from(restaurants)
+    .orderBy(restaurants.id);
+  const named = all.filter((restaurant) => containsWords(restaurant.name, query));
+  if (named.length === 0 || named.length > MOST_NAMED) return null;
+  if (named.some((restaurant) => restaurant.city === city)) return null;
+  const places = named.map((r) => `${r.name} is in ${r.city}`).join(" and ");
+  return (
+    `${places}, but your profile city is ${city}. To order from there, change your city ` +
+    "and delivery address in your profile."
+  );
+}
+
 export async function searchRestaurants(
   ctx: CommerceContext,
   input: SearchInput = {},
@@ -119,7 +142,11 @@ export async function searchRestaurants(
   const filters = parsed.data;
   const profile = loaded.data;
   if (filters.city && canonicalCity(filters.city) !== profile.city) {
-    return refuse("OTHER_CITY", `You can only order from restaurants in ${profile.city}.`);
+    const rule = `You can only order from restaurants in ${profile.city}.`;
+    const found = filters.query
+      ? await namedElsewhere(ctx.db, filters.query, profile.city)
+      : null;
+    return refuse("OTHER_CITY", found ? `${rule} ${found}` : rule);
   }
 
   const rules = buildRules(profile, filters);
@@ -211,6 +238,11 @@ export async function searchRestaurants(
       noMatch = { filter, message };
       break;
     }
+  }
+
+  if (noMatch?.filter === "query" && query) {
+    const found = await namedElsewhere(ctx.db, query, rules.city);
+    if (found) noMatch = { ...noMatch, message: `${noMatch.message} ${found}` };
   }
 
   // The quickest matching dish sets a restaurant's ETA (D3).

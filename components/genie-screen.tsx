@@ -40,17 +40,41 @@ const HEADING = /^#{1,6}\s+(.*)$/;
 const INLINE =
   /`([^`\n]+)`|\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)|(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])/g;
 
+/** A link or image, shown as its words alone. */
+const LINK = /!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
+/** The line under a table's headings, such as |---|:--:| */
+const DIVIDER = /^(?=.*\|)(?=.*-)[|:\s-]+$/;
+/** A table row as one plain line. */
+const cells = (row: string) =>
+  row
+    .split("|")
+    .map((cell) => cell.trim())
+    .filter(Boolean)
+    .join(" · ");
+
 function blocksOf(text: string): Block[] {
   const blocks: Block[] = [];
   /** A blank line ends a paragraph, but not a list that goes on after it. */
   let gap = false;
-  for (const raw of text.replaceAll("***", "**").split(/\r?\n/)) {
-    const line = raw.trim();
+  let table = false;
+  const source = text.replace(LINK, "$1").replaceAll("***", "**");
+  for (const raw of source.split(/\r?\n/)) {
+    let line = raw.trim();
     if (!line) {
       gap = true;
+      table = false;
       continue;
     }
     const last = blocks.at(-1);
+    if (DIVIDER.test(line)) {
+      // Headings with no leading bar were read as text before this showed they were a table's.
+      if (!table && last?.kind === "p") last.lines.push(cells(last.lines.pop()!));
+      table = true;
+      continue;
+    }
+    if (line.startsWith("|") || (table && line.includes("|"))) line = cells(line);
+    else table = false;
+    if (!line) continue;
     const list = last && last.kind !== "p" ? last : undefined;
     const numbered = NUMBERED.exec(line);
     const bullet = numbered ? null : BULLET.exec(line);

@@ -107,6 +107,31 @@ async function expectRefusal(response: Response, status: number, code: string) {
   expect(response.status).toBe(status);
 }
 
+describe("GET /api/orders/preview", () => {
+  const status = (cookie: string, query: string) =>
+    previewRoute.GET(req("GET", `/api/orders/preview${query}`, cookie));
+
+  it("says whether a confirmation is still live, and changes nothing", async () => {
+    const cookie = await signIn();
+    const id = await confirmationFor(cookie);
+    const query = `?confirmation_id=${id}`;
+
+    const first = await status(cookie, query);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    expect(await first.json()).toEqual({ confirmation_id: id, live: true });
+
+    await preview(cookie, { budget: 100 });
+    expect(await (await status(cookie, query)).json()).toMatchObject({ live: false });
+    expect(await (await status(await signIn(), query)).json()).toMatchObject({ live: false });
+  });
+
+  it("needs a sign-in and a confirmation id", async () => {
+    await expectRefusal(await status("", "?confirmation_id=x"), 401, "UNAUTHORIZED");
+    await expectRefusal(await status(await signIn(), ""), 400, "INVALID_INPUT");
+  });
+});
+
 describe("preview and place", () => {
   it("previews, places once with 201, and reports the order on a replay", async () => {
     const cookie = await signIn();

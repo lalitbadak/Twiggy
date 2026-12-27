@@ -5,6 +5,7 @@ import { bearerTokenFrom, userFromBearer, userFromSession } from "../auth/reques
 import { addItem, clearCart, getCart, removeItem, setQuantity } from "../commerce/cart";
 import {
   cancelOrder,
+  confirmationStatus,
   listOrders,
   placeOrder,
   previewOrder,
@@ -14,6 +15,7 @@ import { getMenu, searchRestaurants } from "../commerce/search";
 import type {
   AddItemInput,
   CommerceContext,
+  ConfirmationInput,
   ListOrdersInput,
   MenuInput,
   PlaceInput,
@@ -132,6 +134,12 @@ export function deleteCartItem(db: Db, request: Request, dishId: string, now = n
 export function createPreview(db: Db, request: Request, now = new Date()) {
   return signedIn(db, request, now, (ctx) =>
     withBody(request, async (body) => send(await previewOrder(ctx, body as PreviewInput))),
+  );
+}
+
+export function showConfirmation(db: Db, request: Request, now = new Date()) {
+  return signedIn(db, request, now, async (ctx) =>
+    send(await confirmationStatus(ctx, queryInput(request) as ConfirmationInput)),
   );
 }
 

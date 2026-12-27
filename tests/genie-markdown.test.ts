@@ -60,6 +60,37 @@ describe("assistant Markdown", () => {
   });
 });
 
+describe("tables and links (F-11)", () => {
+  it("shows a table as one plain line a row", () => {
+    const out = html(
+      "Your order:\n\n| Dish | Price |\n|:-----|------:|\n| **Dosa** | ₹272 |\n| Vada | ₹90 |",
+    );
+    expect(out).toContain('Dish · Price<br/><strong class="font-semibold">Dosa</strong> · ₹272');
+    expect(out).toContain("₹272<br/>Vada · ₹90");
+    expect(out).not.toMatch(/\||---/);
+  });
+
+  it("does the same for a table with no outer bars, and for one still arriving", () => {
+    expect(html("Dish | Price\n--- | ---\nDosa | ₹272")).toBe(
+      "<p>Dish · Price<br/>Dosa · ₹272</p>",
+    );
+    expect(html("| Dish | Price |\n|---|---|\n| Do")).toBe("<p>Dish · Price<br/>Do</p>");
+  });
+
+  it("shows a link or image as its words alone", () => {
+    const out = html(
+      "See [Green Cafe 77](https://example.com/r/(77)) and ![a dosa](http://x.test/d.png).",
+    );
+    expect(out).toBe("<p>See Green Cafe 77 and a dosa.</p>");
+  });
+
+  it("leaves a bar in a sentence, brackets and a rule as they are", () => {
+    expect(shown(html("₹272 | 19 min"))).toContain("₹272 | 19 min");
+    expect(shown(html("[veg] (mild)"))).toContain("[veg] (mild)");
+    expect(shown(html("Done\n\n---"))).toContain("---");
+  });
+});
+
 describe("tool traces", () => {
   const search = (toolCallId: string, total_restaurants: number) => ({
     type: "tool-search_restaurants",

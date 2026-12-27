@@ -167,6 +167,8 @@ export const previewInput = z.object({
   ...safetyChoices,
 });
 
+export const confirmationInput = z.object({ confirmation_id: recordId });
+
 export const placeInput = z.object({
   confirmation_id: recordId.describe("From preview_order, after the user said yes to it."),
   confirm_large_order: z
@@ -190,6 +192,7 @@ export type SetQuantityInput = z.input<typeof setQuantityInput>;
 export type RemoveItemInput = z.input<typeof removeItemInput>;
 export type PreviewInput = z.input<typeof previewInput>;
 export type PlaceInput = z.input<typeof placeInput>;
+export type ConfirmationInput = z.input<typeof confirmationInput>;
 export type TrackInput = z.input<typeof trackInput>;
 export type CancelInput = z.input<typeof cancelInput>;
 export type ListOrdersInput = z.input<typeof listOrdersInput>;

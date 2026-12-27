@@ -221,6 +221,7 @@ A thin layer over `lib/commerce/`. Sign-in is the session cookie or a bearer MCP
 | `PATCH /api/cart/items/[dishId]` | `setQuantity` | 200 |
 | `DELETE /api/cart/items/[dishId]` | `removeItem` | 200 |
 | `POST /api/orders/preview` | `previewOrder` | 200 |
+| `GET /api/orders/preview?confirmation_id=` | `confirmationStatus`: returns `{ confirmation_id, live }`, read-only | 200 |
 | `POST /api/orders` | `placeOrder` | 201 |
 | `GET /api/orders` | `listOrders` (`limit` 10, at most 50) | 200 |
 | `GET /api/orders/[id]` | `trackOrder` | 200 |

@@ -93,7 +93,7 @@ mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_to_cart
 mcp '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"preview_order","arguments":{}}}'
 ```
 
-`preview_order` returns a `confirmation_id`. It lasts 10 minutes, works once, and stops working if the cart changes.
+`preview_order` returns a `confirmation_id`. It lasts 10 minutes, works once, and stops working if the cart changes. Any new preview attempt, even a refused one, voids the earlier unused ids, whichever client made them: placing one gives `CONFIRMATION_EXPIRED`. A call rejected for arguments outside the MCP schema never runs, so it voids nothing.
 
 ```bash
 mcp '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"place_order","arguments":{"confirmation_id":"PASTE_CONFIRMATION_ID"}}}'
@@ -198,7 +198,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 858 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 875 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.

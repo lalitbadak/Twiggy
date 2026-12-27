@@ -2,7 +2,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addItem, getCart, setOrderAllergens, setQuantity } from "@/lib/commerce/cart";
-import { previewOrder } from "@/lib/commerce/orders";
+import { confirmationStatus, placeOrder, previewOrder } from "@/lib/commerce/orders";
 import type { CommerceContext } from "@/lib/commerce/types";
 import type { Db } from "@/lib/db";
 import { restaurants, users } from "@/lib/db/schema";
@@ -114,5 +114,42 @@ describe("previewState", () => {
     const made = await previewed();
     await setProfile(made.ctx, { diet: "jain" });
     expect(await stateOf(made)).toBe("changed");
+  });
+});
+
+describe("a preview that a later attempt voided", () => {
+  const statusOf = async (ctx: CommerceContext, confirmation_id: string) =>
+    unwrap(await confirmationStatus(ctx, { confirmation_id })).live;
+
+  it("loses its Confirm button after a refused preview, though the cart is unchanged", async () => {
+    const { ctx, preview } = await previewed();
+    const id = preview.confirmation_id;
+    expect(await statusOf(ctx, id)).toBe(true);
+    expect(codeOf(await previewOrder(ctx, { budget: 100 }))).toBe("OVER_BUDGET");
+    expect(await statusOf(ctx, id)).toBe(false);
+
+    const cart = unwrap(await getCart(ctx));
+    expect(previewState(preview, cart, NOW.getTime())).toBe("current"); // the cart can't tell
+    expect(previewState(preview, cart, NOW.getTime(), id)).toBe("replaced");
+    expect(codeOf(await placeOrder(ctx, { confirmation_id: id }))).toBe("CONFIRMATION_EXPIRED");
+  });
+
+  it("keeps the newest preview's button when an older one is the dead one", async () => {
+    const { ctx, preview } = await previewed();
+    const newer = unwrap(await previewOrder(ctx));
+    const cart = unwrap(await getCart(ctx));
+    expect(previewState(newer, cart, NOW.getTime(), preview.confirmation_id)).toBe("current");
+  });
+
+  it("calls used, expired, unknown and other people's confirmations dead", async () => {
+    const { ctx, preview } = await previewed();
+    const id = preview.confirmation_id;
+    const other = contextFor(db, await createUser(db));
+    expect(await statusOf(other, id)).toBe(false);
+    expect(await statusOf(ctx, "cnf_missing")).toBe(false);
+    expect(await statusOf({ ...ctx, now: new Date(preview.expires_at) }, id)).toBe(false);
+    expect(await statusOf(ctx, id)).toBe(true);
+    unwrap(await placeOrder(ctx, { confirmation_id: id }));
+    expect(await statusOf(ctx, id)).toBe(false);
   });
 });

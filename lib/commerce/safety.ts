@@ -133,7 +133,9 @@ export function restaurantBlocks(
   if (restaurant.city !== rules.city) {
     blocks.push({
       code: "OTHER_CITY",
-      reason: `${restaurant.name} is in ${restaurant.city} and does not deliver to ${rules.city}.`,
+      reason:
+        `${restaurant.name} is in ${restaurant.city} and does not deliver to ${rules.city}. ` +
+        "To order from it, change your city and delivery address in your profile.",
     });
   }
   if (!restaurant.isOpen) {

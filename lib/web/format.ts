@@ -54,17 +54,30 @@ export function cartProblem(
   return problem.version === version ? problem : undefined;
 }
 
-export type PreviewState = "current" | "loading" | "expired" | "changed" | "unavailable";
+export type PreviewState =
+  | "current"
+  | "loading"
+  | "expired"
+  | "changed"
+  | "replaced"
+  | "unavailable";
 
 /**
  * Whether a preview can still be confirmed, so the button is only offered when it can. The
  * server checks all of it again when the order is placed.
  */
-export function previewState(preview: PreviewData, cart: CartView, now: number): PreviewState {
+export function previewState(
+  preview: PreviewData,
+  cart: CartView,
+  now: number,
+  /** A confirmation the server said is dead. The cart alone can't show that. */
+  dead?: string,
+): PreviewState {
   if (Date.parse(preview.expires_at) <= now) return "expired";
   // The cart on screen is older than the preview until the next fetch.
   if (cart.version < preview.cart_version) return "loading";
   if (cart.version > preview.cart_version) return "changed";
+  if (preview.confirmation_id === dead) return "replaced";
   if (cart.restaurant && !cart.restaurant.orderable) return "unavailable";
   const same =
     cart.restaurant?.restaurant_id === preview.restaurant.restaurant_id &&

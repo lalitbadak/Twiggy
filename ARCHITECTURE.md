@@ -103,12 +103,15 @@ sequenceDiagram
 | User | The confirmation belongs to the caller |
 | Time | Under 10 minutes old |
 | Single use | Unused. Marked used by a conditional update, and `orders.confirmation_id` is unique |
+| Newest preview | No preview attempt since. Each one, refused or not, voids the user's earlier unused ids |
 | Cart | Cart version unchanged. Every change raises it, and it never restarts |
 | Address | Delivery address and point unchanged |
 | Prices | Each unit price and the total unchanged |
 | Safety | Diet, allergens, city and closed checks pass against the current profile |
 
 A refusal leaves the confirmation unused and the cart as it was.
+
+**Voiding.** `preview_order` first ends every unused confirmation the user has, in the same transaction, then tries the new preview. So a user who was shown a refusal cannot go on to place what they saw before. Placing a voided id gives `CONFIRMATION_EXPIRED`. A call the MCP schema rejects never reaches the engine and voids nothing. The cart itself does not change, so the web app asks `GET /api/orders/preview?confirmation_id=` whether the preview on screen is still live and removes its Confirm button if not. That route only reads: `place_order` decides.
 
 - **One cart, one writer at a time.** Every cart change and placement takes a row lock (`SELECT ... FOR UPDATE`), so two calls for one user run one after the other.
 - **Cancel** is one conditional update, so it cannot race the order leaving for delivery.

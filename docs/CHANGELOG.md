@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-27: pre-deploy polish
+
+- The cart panel drops the Confirm button of a preview that a later attempt voided, from the panel, chat or MCP. It learns this from a new read-only `GET /api/orders/preview?confirmation_id=`, which answers `{ confirmation_id, live }`. No existing response changed. Added the route to the REST table in `docs/SPEC.md`.
+- Confirm is disabled until that check has answered.
+- A search for a restaurant that only another city has now says which city it is in and how to change city and address. The same guidance follows the other-city reason on a menu and on a refused add. Ordering stays in the profile's city.
+- Genie is told not to write Markdown tables or links. If it does, a table shows as plain lines and a link as its words.
+- `README.md` and `ARCHITECTURE.md` describe the voiding of earlier confirmations.
+- Added 17 tests. 13 fail on the previous code; the other 4 check behaviour that must stay.
+- The cart panel was run in Chromium against an in-memory API, before and after.
+- `typecheck`, `lint`, `test` (875 passed) and `build` passed. The end-to-end suite and the model eval were not run.
+- Committed and pushed. The two entries below were pushed before this one.
+
 ## 2026-12-27: QA safety fixes, with spec changes
 
 - Every preview attempt, refused ones included, now voids earlier unused confirmations. Placing one returns `CONFIRMATION_EXPIRED`. A call whose arguments fail the MCP or Genie schema check never reaches the engine, so it voids nothing.
