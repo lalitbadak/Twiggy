@@ -147,7 +147,7 @@ Two other replies ran out of output tokens, and one of them (#21) was cut off in
 - Genie no longer calls `get_profile` for the profile it already has.
 - After two searches find nothing, the search tool is withdrawn and Genie answers (#34).
 
-#14, #16, #21 and #34 were rerun with the real model and all four passed, one run each. That was before the two-search limit was added, which has been tested only with a scripted model. The full 40-intent rerun is pending an API key and credit update, so the table above is still the latest full measurement.
+#14, #16, #21 and #34 were rerun with the real model and all four passed, one run each. That was before the two-search limit was added, which has been tested only with a scripted model. The table above, from `bba9b80`, is the latest full 40-intent measurement. The app has changed since.
 
 **Reproduce** (needs `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, no database):
 
@@ -191,6 +191,8 @@ npm run dev                   # http://localhost:3000
 | `DATABASE_URL` | yes | Postgres connection string |
 | `OPENROUTER_API_KEY` | for Genie | Model access. Without it the API and MCP server still work |
 | `OPENROUTER_MODEL` | for Genie | A model that supports tool calling |
+| `ELEVENLABS_API_KEY` | no | Natural voice replies. Without it the browser's own voice reads them |
+| `ELEVENLABS_VOICE_ID` | no | The id of another ElevenLabs voice. Not the key |
 | `MCP_ALLOWED_ORIGINS` | no | Extra `Origin` hostnames `/mcp` accepts, comma-separated. Clients that send no `Origin` are unaffected |
 | `ENFORCE_OPENING_HOURS` | no | `true` also refuses orders outside opening hours. Default `false` |
 | `SIM_SPEED` | no | Speeds up the order simulator for demos. Default `1` |
@@ -208,7 +210,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 1191 tests in 23 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 1334 tests in 24 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.
@@ -224,5 +226,5 @@ The end-to-end suite creates one temporary user and removes it. Genie's replies 
 - Dishes are tagged with seven allergens, and `fish` is matched by dish name. For any other word there is no data, and the user has to accept that before ordering.
 - English first. Hinglish approvals, budgets, allergies and two diet phrases are read in code. In Devanagari only allergy words and a plain yes are read, so an allergy is lifted in English or Roman letters. Hinglish replies depend on the model, and none of this is covered by the eval.
 - Time-of-day suggestions are guidance in the prompt: the server states the Indian time, and the model picks the dishes.
-- Voice is on the web only and uses the browser's own speech features. A control the browser can't support is not shown (Firefox has no speech recognition). Spoken words only fill the message box, and you press Send. Recognition is set to Indian English, and Chrome sends the audio to Google to do it. Leaving the screen stops the mic and the voice, and so does a reload or closing the tab (`pagehide`). It was checked with simulated speech objects, not a real microphone or voices.
+- Voice is on the web only. Speaking uses the browser's speech recognition, set to Indian English, and Chrome sends that audio to Google. A browser without it, such as Firefox, shows the mic disabled. Spoken words only fill the message box, and you press Send. With voice replies on, a reply's text goes through `POST /api/tts` to ElevenLabs (Flash v2.5): at most 350 characters, ids removed, 20 replies an hour per user. Past that, without a key, or if the call fails, the browser's own voice reads the reply. Leaving the screen stops the mic and the voice, and so does a reload or closing the tab (`pagehide`). It was tested with simulated speech objects and generated sound, not a real microphone or a live ElevenLabs call.
 - Not built: group orders, preferences learned from past orders, pushed live tracking.

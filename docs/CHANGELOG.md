@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-28: voice rate limit, eval billing guard and docs
+
+- `POST /api/tts` allows 20 voice replies an hour per user, then answers 429 and the browser's own voice reads.
+- The eval stops without writing `docs/eval-results.json` when OpenRouter refuses for lack of credit. The account had no credit, so it was not rerun, and the published figures are still from `bba9b80`.
+- README.md, ARCHITECTURE.md and `.env.example` describe the ElevenLabs voice. The 20-second test timeout is committed.
+- `typecheck`, `lint`, `test` (1334 passed) and `build` passed.
+
 ## 2026-12-28: voice ordering, a steadier mic and a natural voice
 
 - The mic now listens through pauses and ends after 2.5 seconds of silence. It used to end at the first pause, so later words were lost. Hearing nothing, a failed start and an interrupted round now say so. A browser without speech recognition shows the mic disabled.
@@ -14,6 +21,10 @@
 - `/login` is now a split screen: the headline over a vegetarian dosa photo (`public/images/thali.webp`, CC0), and the form in a card. On a phone the photo is a short band behind the headline, above the form.
 - The form shows errors inline, has a Show/Hide password button, sends one request at a time and clears errors on switching between Log in and Sign up. API calls and redirects are unchanged.
 - Every page shares one tab icon (`app/icon.svg`).
+
+## 2026-12-27: eval rerun at `e63d1ac` did not complete
+
+- OpenRouter refused the model calls for lack of credit in two attempts, so both were discarded and the published figures are still from `bba9b80`. Test counts and ARCHITECTURE.md were brought up to date, and the test timeout is now 20 seconds.
 
 ## 2026-12-27: V2 QA report fixes
 

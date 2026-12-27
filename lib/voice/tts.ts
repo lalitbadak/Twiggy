@@ -1,7 +1,9 @@
 // POST /api/tts: a reply read in a natural voice. The key stays on the server. Any trouble with
-// the voice service is answered with 503, and the browser's own voice takes over.
+// the voice service is answered with 503, too many requests with 429, and either way the
+// browser's own voice takes over.
 import { z } from "zod";
 import { failure, isJsonRequest, json } from "../auth/http";
+import { consume, LIMITS } from "../auth/rate-limit";
 import { userFromSession } from "../auth/request";
 import type { Db } from "../db";
 import { forSpeech } from "./text";
@@ -16,7 +18,8 @@ const VOICE_ID = /^[A-Za-z0-9]{10,40}$/;
 
 const ttsBody = z.object({ text: z.string() });
 
-const fallback = () => json({ fallback: true }, 503);
+const fallback = (status = 503, headers: Record<string, string> = {}) =>
+  json({ fallback: true }, status, headers);
 
 async function textFrom(request: Request): Promise<string> {
   if (!isJsonRequest(request)) return "";
@@ -37,6 +40,9 @@ export async function handleTts(db: Db, request: Request, requestId: string): Pr
 
   const key = process.env.ELEVENLABS_API_KEY?.trim();
   if (!key) return fallback();
+  // Counted only here, so a request that could spend nothing uses up nothing.
+  const attempt = await consume(db, LIMITS.tts, user.id);
+  if (!attempt.allowed) return fallback(429, { "Retry-After": String(attempt.retryAfterSeconds) });
   const chosen = process.env.ELEVENLABS_VOICE_ID?.trim();
   const voice = chosen && VOICE_ID.test(chosen) ? chosen : DEFAULT_VOICE;
 

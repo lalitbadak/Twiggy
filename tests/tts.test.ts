@@ -3,6 +3,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import * as ttsRoute from "@/app/api/tts/route";
 import { SESSION_COOKIE } from "@/lib/auth/request";
 import { issueToken } from "@/lib/auth/tokens";
+import type { Db } from "@/lib/db";
+import { rateLimits } from "@/lib/db/schema";
 import { createUser, TIMEOUT } from "./helpers/commerce";
 import { createTestDb } from "./helpers/test-db";
 
@@ -11,6 +13,7 @@ vi.mock("@/lib/db", () => ({ getDb: () => store.db }));
 
 const DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
 const KEY = "test-key";
+const HOUR = 60 * 60 * 1000;
 
 let close: () => Promise<void>;
 let session: string;
@@ -28,7 +31,9 @@ beforeAll(async () => {
 }, TIMEOUT);
 afterAll(() => close?.());
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Each test starts with a full allowance.
+  await (store.db as Db).delete(rateLimits);
   upstream.mockReset();
   logged.mockReset();
   upstream.mockImplementation(async () => mp3());
@@ -38,6 +43,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(logged);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -133,6 +139,34 @@ describe("the sound", () => {
     vi.stubEnv("ELEVENLABS_VOICE_ID", set);
     await post({ text: "Hello." });
     expect(asked().url).toBe(`https://api.elevenlabs.io/v1/text-to-speech/${used}`);
+  });
+});
+
+describe("how often", () => {
+  it("reads 20 replies an hour for a user, then answers 429 and calls no one", async () => {
+    // The middle of this hour, so the window can't turn over while the test runs.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Math.floor(Date.now() / HOUR) * HOUR + HOUR / 2);
+    for (let i = 0; i < 20; i += 1) expect((await post({ text: "Hello." })).status).toBe(200);
+
+    const refused = await post({ text: "Hello." });
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("1800");
+    expect(await refused.json()).toEqual({ fallback: true });
+    expect(upstream).toHaveBeenCalledTimes(20);
+
+    const other = await createUser(store.db as Db);
+    const cookie = (await issueToken(store.db as Db, other.id, "session")).token;
+    expect((await post({ text: "Hello." }, { cookie })).status).toBe(200);
+
+    vi.setSystemTime(Date.now() + HOUR);
+    expect((await post({ text: "Hello." })).status).toBe(200);
+  });
+
+  it("counts nothing that could cost nothing", async () => {
+    vi.stubEnv("ELEVENLABS_API_KEY", "");
+    for (let i = 0; i < 25; i += 1) expect((await post({ text: "Hello." })).status).toBe(503);
+    expect(await (store.db as Db).select().from(rateLimits)).toEqual([]);
   });
 });
 

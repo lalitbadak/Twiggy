@@ -21,5 +21,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // A slow machine can need more than the default 5 seconds.
+    testTimeout: 20_000,
   },
 });

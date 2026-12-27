@@ -231,9 +231,23 @@ interface Usage {
   priced: number;
   /** Why each call ended, in order: "length" means it ran out of output tokens. */
   finishes: string[];
+  /** A call was refused for money, so the run measures nothing. */
+  refused: boolean;
 }
 
-function metered(base: NonNullable<ReturnType<typeof genieModel>>, usage: Usage) {
+const OUT_OF_CREDIT =
+  /insufficient (?:credits|balance|funds)|available credits|more credits|add \d+ credits|payment required/i;
+
+/** OpenRouter refusing for money: a 402, or an error that says so. */
+export function isBillingError(error: unknown): boolean {
+  if (typeof error === "string") return OUT_OF_CREDIT.test(error);
+  if (typeof error !== "object" || error === null) return false;
+  const { statusCode, code, message, responseBody, cause } = error as Record<string, unknown>;
+  if (statusCode === 402 || code === 402) return true;
+  return [message, responseBody, cause].some((part) => part !== error && isBillingError(part));
+}
+
+export function metered(base: NonNullable<ReturnType<typeof genieModel>>, usage: Usage) {
   type Stream = Awaited<ReturnType<typeof base.doStream>>["stream"];
   type Part = Stream extends ReadableStream<infer P> ? P : never;
   return wrapLanguageModel({
@@ -242,9 +256,13 @@ function metered(base: NonNullable<ReturnType<typeof genieModel>>, usage: Usage)
       specificationVersion: "v4",
       wrapStream: async ({ doStream }) => {
         usage.calls += 1;
-        const { stream, ...rest } = await doStream();
+        const { stream, ...rest } = await Promise.resolve(doStream()).catch((error: unknown) => {
+          usage.refused ||= isBillingError(error);
+          throw error;
+        });
         const count = new TransformStream<Part, Part>({
           transform(part, controller) {
+            if (part.type === "error") usage.refused ||= isBillingError(part.error);
             if (part.type === "finish") {
               const { inputTokens, outputTokens, raw } = part.usage;
               usage.finishes.push(part.finishReason.unified);
@@ -526,12 +544,17 @@ async function main() {
     cost: 0,
     priced: 0,
     finishes: [],
+    refused: false,
   };
   const model = metered(base, usage);
   console.log(`Running ${intents.length} intents against ${base.modelId}`);
   const results: Outcome[] = [];
   for (const intent of intents) {
     const result = await runIntent(db, model, usage, facts, intent);
+    // Nothing is written: refused calls would replace good figures with failures not the app's.
+    if (usage.refused) {
+      throw new Error(`OpenRouter refused for lack of credit at #${intent.id}. Kept ${OUTPUT}.`);
+    }
     results.push(result);
     console.log(
       `#${String(intent.id).padEnd(3)} ${result.pass ? "PASS" : "FAIL"} ` +

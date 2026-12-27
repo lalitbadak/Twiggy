@@ -9,11 +9,13 @@ flowchart TB
   web["Web UI<br/>6 routes"]
   client["External MCP client"]
   model["Model via OpenRouter"]
+  eleven["ElevenLabs"]
 
   subgraph app["Next.js app (Vercel)"]
     rest["REST API<br/>/api/*"]
     mcp["MCP server<br/>/mcp, Streamable HTTP, no sessions"]
     genie["Genie<br/>/api/genie + guard"]
+    voice["Voice proxy<br/>/api/tts"]
     tools["Tool layer<br/>lib/tools, 12 tools"]
     engine["Commerce engine<br/>lib/commerce"]
   end
@@ -24,6 +26,8 @@ flowchart TB
   web -->|session cookie, streamed reply| genie
   client -->|bearer token| mcp
   genie <-->|messages and tool calls| model
+  web -->|session cookie, reply text| voice
+  voice -->|text in, MP3 out| eleven
   genie --> tools
   mcp --> tools
   tools --> engine
@@ -40,7 +44,7 @@ Genie calls the tool layer inside the same process, not over the MCP protocol. I
 | `lib/mcp/` | MCP server and HTTP handling |
 | `lib/genie/` | Chat loop, guard, intent reading, server-side memory, prompt |
 | `lib/auth/` | Passwords, tokens, rate limits, the eval token endpoint |
-| `lib/voice/` | Speech in and out for the chat, in the browser only |
+| `lib/voice/` | Speech in and out for the chat, and the `/api/tts` handler |
 | `lib/db/` | Schema, migrations, seeding |
 | `app/`, `components/` | REST routes and the web screens |
 
@@ -112,7 +116,7 @@ sequenceDiagram
 
 A refusal leaves the confirmation unused and the cart as it was.
 
-**Voiding.** `preview_order` first ends every unused confirmation the user has, in the same transaction, then tries the new preview. So a user who was shown a refusal cannot go on to place what they saw before. Placing a voided id gives `CONFIRMATION_EXPIRED`. A call the MCP schema rejects never reaches the engine and voids nothing. The cart itself does not change, so the web app asks `GET /api/orders/preview?confirmation_id=` whether the preview on screen is still live and removes its Confirm button if not. That route only reads: `place_order` decides.
+**Voiding.** `preview_order` first ends every unused confirmation the user has, in the same transaction, then tries the new preview. So a user who was shown a refusal cannot go on to place what they saw before. Placing a voided id gives `CONFIRMATION_EXPIRED`. Changing diet, allergens, city or address on the Profile page voids them too; a budget change does not. A call the MCP schema rejects never reaches the engine and voids nothing. The cart itself does not change, so the web app asks `GET /api/orders/preview?confirmation_id=` whether the preview on screen is still live and removes its Confirm button if not. That route only reads: `place_order` decides.
 
 - **One cart, one writer at a time.** Every cart change and placement takes a row lock (`SELECT ... FOR UPDATE`), so two calls for one user run one after the other.
 - **Cancel** is one conditional update, so it cannot race the order leaving for delivery.
@@ -122,10 +126,11 @@ A refusal leaves the confirmation unused and the cart as it was.
 
 For each message the server:
 
-1. Records any allergy the message names for this order, in English, Roman Hinglish or Devanagari. An English or Hinglish list records every allergen word it knows.
+1. Records any allergy the message names for this order, in English, Roman Hinglish or Devanagari, and lifts an order-only one it asks to remove, in English or Roman letters. An English or Hinglish list records every allergen word it knows. The saved profile is never changed.
 2. Takes the pending offer from the last turn and reads the live cart and recent orders.
 3. If the message is a "yes" to that offer, carries it out in code. No model call.
-4. Otherwise runs the model with 11 tools (never `place_order`), up to 6 steps and 45 seconds. The last step is given no tools, so it has to answer. Once two searches in a reply have found nothing, later steps have no search tool. The instructions state the time in India and the meal it is near (`lib/genie/time.ts`), from the same clock the engine uses.
+4. If the message asks to change a restriction and nothing changes, says so itself. No model call.
+5. Otherwise runs the model with 11 tools (never `place_order`), up to 6 steps and 45 seconds. The last step is given no tools, so it has to answer. Once two searches in a reply have found nothing, later steps have no search tool. The instructions state the time in India and the meal it is near (`lib/genie/time.ts`), from the same clock the engine uses.
 
 **When it acts and when it asks.** The model may request any change. The guard runs it only if the user's own message asked for exactly that change: the dish named (or picked by its place in the last list), the quantity stated if not one. Anything else is held: the change is rehearsed in a transaction that is rolled back, and if it would succeed, the app writes the question itself ("Add 1 × ... ? Reply yes.").
 
@@ -134,14 +139,15 @@ For each message the server:
 - **Multi-step requests.** "Add it and show me the preview" survives a confirmation: the offer remembers the preview and runs it after the change.
 - **Live state.** Each turn the model gets the current cart, with diet flags and allergens, and the last 3 orders, as data. Changes made with the app's buttons are therefore seen.
 - **Offers expire.** An offer belongs to one chat, is answered only by the next message, lasts 10 minutes, and goes stale if the cart or profile changes.
-- **Failures.** A broken or timed-out stream leaves nothing for a later "yes". A turn with no text shows a fallback message.
+- **Failures.** A broken or timed-out stream leaves nothing for a later "yes". A turn where the model says nothing gets the app's own words, such as why a change was refused, or a fallback message.
 
 ## Voice
 
-Voice sits outside Genie. It uses the browser's Web Speech API, with no package, server route or key, so the chat request is the same whether it was typed or spoken.
+Voice sits outside Genie. What is spoken becomes text in the message box, so the chat request is the same whether it was typed or spoken.
 
-- **Speech in** (`listen.ts`): one round of `en-IN` recognition per press. It only writes into the message box. Nothing is sent until the user presses Send, so a misheard "yes" confirms nothing.
-- **Speech out** (`speak.ts`, `text.ts`): off until turned on, and only replies that arrive after that are read, without Markdown, links or emojis, in pieces of up to 170 characters. A stopped, lost or failed reply is not read.
+- **Speech in** (`listen.ts`): the browser's recognition in `en-IN`, continuous, so a pause doesn't cut a sentence off. A round ends after 2.5 seconds of silence, or 8 with nothing said, and says why when it hears nothing. It only writes into the message box. Nothing is sent until the user presses Send, so a misheard "yes" confirms nothing.
+- **Speech out** (`player.ts`, `tts.ts`): off until turned on, and only replies that arrive after that are read. The browser posts the reply to `/api/tts`, which takes a signed-in user only, strips Markdown, links, emojis and ids, cuts at 350 characters and asks ElevenLabs `eleven_flash_v2_5` for MP3. The key stays on the server, and no audio is cached.
+- **Fallback** (`speak.ts`, `text.ts`): with no key, a failed or slow call, or past 20 replies an hour per user, the browser's own voice reads the whole reply, in pieces of up to 170 characters. A stopped, lost or failed reply is not read at all.
 - **Never both:** reading aloud ends listening. Pressing the mic, sending, turning replies off or moving to another screen stops the voice and the mic. So does `pagehide`, which covers a reload, a closed tab and the full load to the login page, where React runs no cleanup.
 - **No connection:** a `network` error from recognition is said under the box, and the mic goes back to idle.
 
@@ -180,7 +186,7 @@ Migrations are in `lib/db/migrations/`:
 - **Tokens:** random, stored only as hashes, valid 7 days. `/mcp` takes only MCP bearer tokens. The web app and Genie take only the session cookie. The commerce API takes either.
 - **Browser:** the cookie is `HttpOnly`, `SameSite=Lax` and `Secure` in production. `POST` and `PATCH` requests from the web app must be JSON.
 - **Other tabs:** on returning to a tab, the app asks `GET /api/profile`, and if that answers it refreshes the server-rendered parts, so the Safety Strip shows the saved profile. The chat and other client state stay. A different user ID starts an empty chat, and a signed-out answer goes to the login page. Offline or on a server fault nothing is refreshed, because a failed refresh would reload the page.
-- **Rate limits:** eval tokens 60 per hour per IP, signups 10 per hour per IP, failed logins 10 per 15 minutes per IP and email (50 per IP), Genie 30 messages per 10 minutes per user.
+- **Rate limits:** eval tokens 60 per hour per IP, signups 10 per hour per IP, failed logins 10 per 15 minutes per IP and email (50 per IP), Genie 30 messages per 10 minutes per user, natural voice 20 replies per hour per user.
 - **Errors:** database values are kept out of responses and logs. Secrets come only from environment variables.
 
 What is **not** protected:
@@ -191,9 +197,9 @@ What is **not** protected:
 
 ## Verification
 
-- **Tests:** 1191 unit and integration tests in 23 files, on an in-memory Postgres with a scripted model.
+- **Tests:** 1334 unit and integration tests in 24 files, on an in-memory Postgres with a scripted model.
 - **Eval (M6), 2026-12-27 at commit `bba9b80`:** all 40 sample intents with a real model. 38 passed (95%), with 0 constraint violations, 3.52 tool calls per intent, and 4,474 ms average / 12,440 ms p95 per model reply. The run cost $0.036.
-- **Since that run:** #14, #16, #21 and #34 passed with the real model after the fixes for them, before the two-empty-search limit was added. The full 40-intent rerun is pending an API key and credit update.
+- **Since that run:** #14, #16, #21 and #34 passed with the real model after the fixes for them, before the two-empty-search limit was added.
 
 The scoring, the two failures and what the numbers leave out are in [README.md](README.md#evaluation-m6).
 

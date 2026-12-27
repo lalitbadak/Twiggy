@@ -13,6 +13,8 @@ export const LIMITS = {
   loginByIp: { route: "login-ip", limit: 50, windowMs: 15 * MINUTE },
   /** Per user, not per IP: every message costs a model call (P32). */
   genie: { route: "genie", limit: 30, windowMs: 10 * MINUTE },
+  /** Per user: every reply read in the natural voice costs credits. */
+  tts: { route: "tts", limit: 20, windowMs: 60 * MINUTE },
 } as const;
 
 type Limit = (typeof LIMITS)[keyof typeof LIMITS];

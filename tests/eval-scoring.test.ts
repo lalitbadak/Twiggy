@@ -1,4 +1,6 @@
 // The M6 eval's scoring. No model is called here: scripts/eval.ts runs that.
+import { APICallError, simulateReadableStream } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 import dishData from "@/data/dishes.json";
 import intents from "@/data/intents.json";
@@ -7,7 +9,9 @@ import { NO_REPLY } from "@/lib/genie/chat";
 import {
   categoryOf,
   followUp,
+  isBillingError,
   judge,
+  metered,
   parseLimit,
   percentile,
   suits,
@@ -201,5 +205,72 @@ describe("the metrics", () => {
       constraint_violations: 3,
       violations_by_type: { diet: 2, budget: 1 },
     });
+  });
+});
+
+describe("a run without credit", () => {
+  const refusal = (statusCode: number, message: string) =>
+    new APICallError({ message, statusCode, url: "https://openrouter.ai", requestBodyValues: {} });
+  const CREDIT = "This request would exceed your available credits given your in-flight requests.";
+
+  it.each<[string, unknown]>([
+    ["a 402", refusal(402, "Payment Required")],
+    ["another status that says credits", refusal(403, CREDIT)],
+    ["an error inside the stream", { code: 402, message: "no" }],
+    ["an error sent as words", "Insufficient credits"],
+    ["a wrapped one", new Error("retries ran out", { cause: refusal(402, "no") })],
+  ])("is told by %s", (_what, error) => {
+    expect(isBillingError(error)).toBe(true);
+  });
+
+  it.each<[string, unknown]>([
+    ["a server error", refusal(500, "Internal error")],
+    ["a rate limit", refusal(429, "Too many requests")],
+    ["a timeout", new DOMException("slow", "TimeoutError")],
+    ["nothing", undefined],
+  ])("is not %s", (_what, error) => {
+    expect(isBillingError(error)).toBe(false);
+  });
+
+  const usage = () => ({
+    calls: 0,
+    input: 0,
+    cached: 0,
+    output: 0,
+    cost: 0,
+    priced: 0,
+    finishes: [],
+    refused: false,
+  });
+  type Base = Parameters<typeof metered>[0];
+  type Call = Parameters<Base["doStream"]>[0];
+
+  it("is noticed when the call is refused", async () => {
+    const seen = usage();
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        throw refusal(402, "no");
+      },
+    });
+    await expect(
+      metered(model as unknown as Base, seen).doStream({ prompt: [] } as Call),
+    ).rejects.toThrow();
+    expect(seen.refused).toBe(true);
+  });
+
+  it("is noticed when the stream reports it", async () => {
+    const seen = usage();
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [{ type: "error" as const, error: "Insufficient credits" }],
+        }),
+      }),
+    });
+    const { stream } = await metered(model as unknown as Base, seen).doStream({
+      prompt: [],
+    } as Call);
+    for await (const part of stream) expect(part.type).toBe("error");
+    expect(seen.refused).toBe(true);
   });
 });
