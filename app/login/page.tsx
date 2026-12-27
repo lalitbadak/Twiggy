@@ -9,7 +9,10 @@ export default async function LoginPage() {
   return (
     <>
       <SafetyStrip text={safetyText(null)} />
-      <main className="mx-auto grid max-w-5xl gap-10 px-4 py-14 md:grid-cols-2 md:items-center">
+      <main
+        className="enter-page mx-auto grid max-w-5xl content-center gap-10 px-4 py-12
+          md:min-h-[calc(100dvh-1.75rem)] md:grid-cols-2 md:items-center md:gap-16"
+      >
         <div>
           <p className="font-display text-2xl font-semibold">
             Twiggy<span className="text-amber">.</span>

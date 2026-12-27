@@ -79,15 +79,16 @@ export function ProfileForm({ initial }: { initial: ProfileValues }) {
           {ALLERGENS.map((allergen) => (
             <label
               key={allergen}
-              className="flex cursor-pointer items-center gap-2 rounded-full border border-line
-                px-3 py-1.5 text-sm has-checked:border-coral has-checked:text-coral"
+              className="flex cursor-pointer items-center gap-2 rounded-full border border-edge
+                bg-raised py-1.5 pr-3.5 pl-2.5 text-sm transition hover:border-rose-300/50
+                has-checked:border-rose-400/50 has-checked:bg-rose-950/60 has-checked:text-coral"
             >
               <input
                 type="checkbox"
                 name="allergens"
                 value={allergen}
                 defaultChecked={initial.allergens.includes(allergen)}
-                className="accent-coral"
+                className="tick"
               />
               {allergenLabel(allergen)}
             </label>

@@ -12,11 +12,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   return (
     <ChatProvider key={user.id}>
       <SessionRefresh />
-      <div className="sticky top-0 z-10 border-b border-line bg-char/90 backdrop-blur">
+      <div className="sticky top-0 z-10 border-b border-line bg-char/85 backdrop-blur-lg">
         <SafetyStrip text={safetyText(user)} />
         <Nav />
       </div>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+      <main className="enter-page mx-auto max-w-6xl px-4 py-6">{children}</main>
     </ChatProvider>
   );
 }

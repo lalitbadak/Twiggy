@@ -1,27 +1,40 @@
 @import "tailwindcss";
 
-/* Warm charcoal with amber and coral. No white pages and no green. */
+/* Solar obsidian and amber aura. No white pages and no green. */
 @theme {
-  --color-char: #141110;
-  --color-surface: #1d1917;
-  --color-raised: #272220;
-  --color-line: #3d3430;
-  --color-cream: #f5eee6;
-  --color-muted: #b4a69a;
-  --color-amber: #f2aa3c;
-  --color-coral: #ff7f61;
+  --color-char: #08080c;
+  --color-void: #060609;
+  --color-surface: #14141c;
+  --color-raised: #1e1e2a;
+  --color-line: rgb(255 255 255 / 0.08);
+  /* The border of anything that can be pressed or typed in. */
+  --color-edge: rgb(255 255 255 / 0.14);
+  --color-mine: #242038;
+  --color-theirs: #1a1a26;
+  --color-cream: #e2e2ee;
+  --color-muted: #9898b0;
+  --color-amber: #ff661e;
+  --color-ember: #ff4b00;
+  --color-coral: #fda4af;
   --font-display: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
 
 @layer base {
   :root {
     color-scheme: dark;
+    /* The sticky header: a 28px strip, a 56px bar and its border. */
+    --header: calc(5.25rem + 1px);
+  }
+  /* What lies under the header counts as out of view, so a new screen starts below it. The 12px
+     covers the distance a screen slides in from. */
+  html {
+    scroll-padding-top: calc(var(--header) + 12px);
   }
   body {
     min-height: 100vh;
     background:
-      radial-gradient(70rem 36rem at 0% -8%, rgb(242 170 60 / 0.11), transparent 70%),
-      radial-gradient(56rem 32rem at 100% 0%, rgb(255 127 97 / 0.09), transparent 70%),
+      radial-gradient(60rem 30rem at 28% -6%, rgb(88 28 135 / 0.14), transparent 70%),
+      radial-gradient(52rem 28rem at 80% -4%, rgb(255 98 31 / 0.08), transparent 70%),
       var(--color-char);
     background-attachment: fixed;
     color: var(--color-cream);
@@ -30,6 +43,9 @@
   h1,
   h2,
   h3 {
+    color: #fff;
+  }
+  h1 {
     font-family: var(--font-display);
     letter-spacing: -0.01em;
   }
@@ -41,30 +57,118 @@
 
 @utility btn {
   @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2
-    text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    text-sm font-medium transition duration-150 enabled:hover:-translate-y-px
+    enabled:active:scale-[0.97] disabled:cursor-not-allowed;
 }
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-line bg-surface p-5;
+    @apply rounded-2xl border border-line bg-surface/85 p-5 shadow-[0_10px_34px_rgb(0_0_0/0.35)]
+      backdrop-blur-md;
   }
   .btn-primary {
-    @apply btn bg-amber text-char hover:bg-coral;
+    @apply btn bg-linear-to-b from-amber to-ember text-char
+      shadow-[0_4px_16px_rgb(255_98_31/0.28)] enabled:hover:brightness-110 disabled:bg-raised
+      disabled:bg-none disabled:text-muted disabled:shadow-none;
   }
   .btn-ghost {
-    @apply btn border border-line text-cream hover:border-amber hover:text-amber;
+    @apply btn border border-edge bg-raised text-cream enabled:hover:border-amber/70
+      enabled:hover:text-white disabled:border-line disabled:text-muted/70;
   }
   .field {
-    @apply w-full rounded-xl border border-line bg-char px-3 py-2 text-sm text-cream
-      placeholder:text-muted/70 focus:border-amber focus:outline-none;
+    @apply w-full rounded-xl border border-edge bg-char px-3 py-2 text-sm text-cream transition
+      placeholder:text-muted/80 focus:border-amber
+      focus:shadow-[0_0_0_3px_rgb(255_102_30/0.35)] focus:outline-hidden;
   }
   .label {
     @apply mb-1 block text-xs font-medium tracking-wide text-muted uppercase;
   }
   .tag {
-    @apply inline-block rounded-full border border-line px-2 py-0.5 text-[11px] text-muted;
+    @apply inline-block rounded-full border border-line bg-white/5 px-2 py-0.5 text-[11px]
+      text-muted;
   }
   .problem {
-    @apply rounded-xl border border-coral/40 bg-coral/10 px-3 py-2 text-sm text-coral;
+    @apply rounded-xl border border-rose-500/30 bg-rose-950/50 px-3 py-2 text-sm text-coral;
+  }
+  /* A checkbox shaped as a dot with its own check mark, so its name stays its label's words. */
+  .tick {
+    @apply size-4 shrink-0 cursor-pointer appearance-none rounded-full border border-edge bg-char;
+  }
+  .tick:checked {
+    border-color: var(--color-coral);
+    background: var(--color-coral)
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2308080c' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5'/%3E%3C/svg%3E")
+      center / 100% no-repeat;
+  }
+  @media (forced-colors: active) {
+    .tick {
+      appearance: auto;
+    }
+  }
+}
+
+/* Motion. What repeats animates a shadow or opacity only, so a button never moves. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes ring {
+  from {
+    box-shadow: 0 0 0 0 rgb(255 102 30 / 0.7);
+  }
+  to {
+    box-shadow: 0 0 0 10px rgb(255 102 30 / 0);
+  }
+}
+@keyframes glow {
+  50% {
+    box-shadow: 0 0 14px 2px rgb(255 102 30 / 0.55);
+  }
+}
+@keyframes beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Each screen slides in as it is opened. */
+.enter-page > *,
+.enter {
+  animation: rise 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+.pop {
+  animation: pop 200ms ease-out backwards;
+}
+.listening {
+  box-shadow: 0 0 0 4px rgb(255 102 30 / 0.45);
+  animation: ring 1.4s ease-out infinite;
+}
+.speaking {
+  animation: glow 1.4s ease-in-out infinite;
+}
+.beat {
+  animation: beat 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .btn-primary,
+  .btn-ghost,
+  .lift {
+    translate: none !important;
+    scale: none !important;
   }
 }

@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description: "Food ordering with an AI agent.",
 };
 
-export const viewport: Viewport = { themeColor: "#141110" };
+export const viewport: Viewport = { themeColor: "#08080c" };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

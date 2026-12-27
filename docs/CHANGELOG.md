@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-27: Solar Obsidian and Amber Aura UI
+
+- New colours, background aura, buttons and focus rings from `app/globals.css`, across Login, Genie and cart, Restaurants and menu, Orders and Profile.
+- Micro-animations in plain CSS: screen entrance, message pop, button lift and press, mic ring, speaking glow and the Safety Strip dot. All are off under `prefers-reduced-motion`.
+- `Voice replies` and `Stop voice` moved to the chat card's header. The empty chat has a welcome state.
+- Fixed headings and top-right buttons landing under the sticky header after a move between screens. `html` had no `scroll-padding-top`, so Next.js kept the old scroll position.
+- Also fixed: the nav links overflowed at 360 px, and the voice hint pushed the composer up.
+- Presentation only: no handler, state, label, role or test id changed, and no test was edited.
+- `typecheck`, `lint`, `test` (1191 passed) and `build` passed. `e2e/app.spec.ts` passed 16 of 16 on a throwaway local database, and the layout was checked in Chromium at 360 px and 1280 px. No real phone, model or microphone was used.
+- Committed and pushed.
+
 ## 2026-12-27: voice, and two allergy gaps
 
 - A no-data allergy is kept when the same message removes a dish. `sesame allergy, remove the paneer` recorded nothing. A message now lifts only when the lifting word acts on the allergy.

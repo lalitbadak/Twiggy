@@ -159,7 +159,10 @@ export function Markdown({ text }: { text: string }) {
 export function Message({ message, writing }: { message: UIMessage; writing: boolean }) {
   if (message.role === "user") {
     return (
-      <li className="ml-10 self-end rounded-2xl rounded-br-md bg-amber px-4 py-2 text-sm text-char">
+      <li
+        className="pop ml-10 self-end rounded-2xl rounded-br-md border border-violet-400/25
+          bg-mine px-4 py-2.5 text-sm leading-relaxed break-words text-white"
+      >
         {message.parts.map((part) => (part.type === "text" ? part.text : "")).join("")}
       </li>
     );
@@ -183,7 +186,8 @@ export function Message({ message, writing }: { message: UIMessage; writing: boo
           return (
             <div
               key={i}
-              className="space-y-2 rounded-2xl rounded-bl-md bg-raised px-4 py-2 text-sm break-words"
+              className="pop space-y-2 rounded-2xl rounded-bl-md border border-line bg-theirs px-4
+                py-2.5 text-sm leading-relaxed break-words"
             >
               <Markdown text={part.text} />
             </div>
@@ -198,6 +202,12 @@ export function Message({ message, writing }: { message: UIMessage; writing: boo
     </li>
   );
 }
+
+const SparkIcon = () => (
+  <svg aria-hidden viewBox="0 0 24 24" className="size-6" fill="currentColor">
+    <path d="M11 3l1.9 5.6 5.6 1.9-5.6 1.9L11 18l-1.9-5.6-5.6-1.9 5.6-1.9zM18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />
+  </svg>
+);
 
 const MicIcon = () => (
   <svg
@@ -298,13 +308,54 @@ export function GenieScreen() {
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <section className="card flex h-[calc(100vh-11rem)] min-h-[28rem] flex-col">
-        <h1 className="text-2xl font-semibold">What are we eating?</h1>
-        <p className="mt-1 text-sm text-muted">
-          Ask in English or Hinglish. Genie asks before it changes or orders anything you did
-          not ask for.
-        </p>
-        <ul className="mt-4 flex flex-1 flex-col gap-3 overflow-y-auto" aria-live="polite">
+      <section className="card flex h-[calc(100dvh-var(--header)-3rem)] min-h-[30rem] flex-col">
+        {/* The voice controls sit beside the title, and below the intro on a phone. */}
+        <header className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-b border-line pb-3">
+          <h1 className="col-start-1 row-start-1 self-center text-2xl font-semibold">
+            What are we eating?
+          </h1>
+          {voice.canSpeak && (
+            <div
+              className="col-span-2 row-start-3 mt-2 flex gap-2 justify-self-end sm:col-span-1
+                sm:col-start-2 sm:row-start-1 sm:mt-0"
+            >
+              {voice.speaking && (
+                <button type="button" className="btn-ghost text-xs" onClick={voice.stopSpeaking}>
+                  Stop voice
+                </button>
+              )}
+              <button
+                type="button"
+                className={`btn-ghost text-xs ${
+                  voice.replies ? "!border-amber/70 !text-white" : ""
+                } ${voice.speaking ? "speaking" : ""}`}
+                onClick={voice.toggleReplies}
+              >
+                <span
+                  aria-hidden
+                  className={`size-1.5 rounded-full ${voice.replies ? "bg-amber" : "bg-muted/60"}`}
+                />
+                Voice replies: {voice.replies ? "on" : "off"}
+              </button>
+            </div>
+          )}
+          <p className="col-span-2 row-start-2 mt-1 text-sm text-muted">
+            Ask in English or Hinglish. Genie asks before it changes or orders anything you did
+            not ask for.
+          </p>
+        </header>
+        <ul className="mt-3 flex flex-1 flex-col gap-3 overflow-y-auto pr-1" aria-live="polite">
+          {messages.length === 0 && (
+            <li className="pop m-auto flex max-w-xs flex-col items-center gap-3 px-4 text-center">
+              <span
+                className="flex size-12 items-center justify-center rounded-full border
+                  border-amber/30 bg-amber/10 text-amber shadow-[0_0_24px_rgb(255_102_30/0.25)]"
+              >
+                <SparkIcon />
+              </span>
+              <span className="text-sm text-muted">Tell me a dish, a budget or a mood.</span>
+            </li>
+          )}
           {messages.map((message, i) => (
             <Message
               key={message.id}
@@ -312,7 +363,9 @@ export function GenieScreen() {
               writing={busy && i === messages.length - 1}
             />
           ))}
-          {status === "submitted" && <li className="text-xs text-muted">Genie is thinking…</li>}
+          {status === "submitted" && (
+            <li className="beat text-xs text-muted">Genie is thinking…</li>
+          )}
           {ending === "stopped" && <li className="text-xs text-muted">Stopped. {CHECK}</li>}
           <li aria-hidden>
             <div ref={end} />
@@ -334,7 +387,7 @@ export function GenieScreen() {
               <button
                 key={starter}
                 type="button"
-                className="btn-ghost rounded-full text-xs"
+                className="btn-ghost !border-amber/25 !py-1.5 text-xs"
                 disabled={busy}
                 onClick={() => ask(starter)}
               >
@@ -343,64 +396,63 @@ export function GenieScreen() {
             ))}
           </div>
         )}
-        <form onSubmit={send} className="mt-3 flex gap-2">
-          {voice.canListen && (
-            <button
-              type="button"
-              className={`${voice.listening ? "btn-primary" : "btn-ghost"} px-3`}
-              aria-label={voice.listening ? "Stop listening" : "Speak your message"}
-              disabled={busy}
-              onClick={voice.toggleMic}
+        <div className="relative mt-3">
+          {/* Floats over what is above, so showing it moves nothing. */}
+          {voice.hint && (
+            <p
+              role="status"
+              className="pop pointer-events-none absolute inset-x-0 bottom-full mb-2 rounded-xl
+                border border-amber/40 bg-raised px-3 py-2 text-xs text-cream shadow-lg"
             >
-              <MicIcon />
-            </button>
+              {voice.hint}
+            </p>
           )}
-          <input
-            className="field min-w-0 flex-1"
-            aria-label="Message Genie"
-            placeholder="Something spicy under ₹300…"
-            maxLength={MAX_MESSAGE}
-            value={text}
-            onChange={(event) => {
-              voice.stopListening();
-              setText(event.target.value);
-            }}
-          />
-          {/* Keyed, so a click on Stop can't land on a submit button and send the next draft. */}
-          {busy ? (
-            <button key="stop" type="button" className="btn-ghost" onClick={() => void stop()}>
-              Stop
-            </button>
-          ) : (
-            <button key="send" className="btn-primary" disabled={!text.trim()}>
-              Send
-            </button>
-          )}
-        </form>
-        {voice.hint && (
-          <p role="status" className="mt-2 text-xs text-muted">
-            {voice.hint}
-          </p>
-        )}
-        {voice.canSpeak && (
-          <div className="mt-2 flex justify-end gap-2">
-            <button type="button" className="btn-ghost text-xs" onClick={voice.toggleReplies}>
-              Voice replies: {voice.replies ? "on" : "off"}
-            </button>
-            {voice.speaking && (
-              <button type="button" className="btn-ghost text-xs" onClick={voice.stopSpeaking}>
-                Stop voice
+          <form onSubmit={send} className="flex gap-2">
+            {voice.canListen && (
+              <button
+                type="button"
+                className={`${voice.listening ? "btn-primary listening" : "btn-ghost"} size-10
+                  shrink-0 !p-0`}
+                aria-label={voice.listening ? "Stop listening" : "Speak your message"}
+                disabled={busy}
+                onClick={voice.toggleMic}
+              >
+                <MicIcon />
               </button>
             )}
-          </div>
-        )}
+            <input
+              className="field min-w-0 flex-1 !rounded-full sm:!px-4"
+              aria-label="Message Genie"
+              placeholder="Something spicy under ₹300…"
+              maxLength={MAX_MESSAGE}
+              value={text}
+              onChange={(event) => {
+                voice.stopListening();
+                setText(event.target.value);
+              }}
+            />
+            {/* Keyed, so a click on Stop can't land on a submit button and send the next draft. */}
+            {busy ? (
+              <button key="stop" type="button" className="btn-ghost" onClick={() => void stop()}>
+                Stop
+              </button>
+            ) : (
+              <button key="send" className="btn-primary px-5" disabled={!text.trim()}>
+                Send
+              </button>
+            )}
+          </form>
+        </div>
       </section>
 
       <aside className="space-y-5">
         <CartPanel cart={cart} suggested={preview} onChange={refreshOrders} />
         {active && (
-          <section className="card" data-testid="active-order">
-            <h2 className="text-lg font-semibold">On the way</h2>
+          <section className="card enter" data-testid="active-order">
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <span aria-hidden className="beat size-2 rounded-full bg-amber" />
+              On the way
+            </h2>
             <p className="mt-1 text-sm">
               {active.restaurant.name} · {rupees(active.total)}
             </p>

@@ -40,8 +40,8 @@ export function McpAccess() {
     });
 
   return (
-    <section className="card">
-      <h2 className="text-lg font-semibold">Connect another assistant</h2>
+    <section className="card !border-violet-400/20">
+      <h2 className="text-base font-semibold sm:text-lg">Connect another assistant</h2>
       <p className="mt-1 text-sm text-muted">
         An MCP client such as Claude Desktop or Cursor can order for you with a token. It is
         shown once.
@@ -56,7 +56,8 @@ export function McpAccess() {
             <dt className="label">Bearer token, valid until {token.expires}</dt>
             <dd
               data-testid="mcp-token"
-              className="rounded-xl border border-amber/50 bg-amber/10 p-3 font-mono text-xs break-all"
+              className="pop rounded-xl border border-amber/40 bg-amber/10 p-3 font-mono text-xs
+                break-all"
             >
               {token.value}
             </dd>
@@ -90,7 +91,7 @@ export function LogoutButton() {
     fullLoad("/login");
   }
   return (
-    <button className="btn-ghost" onClick={() => void logout()}>
+    <button className="btn-ghost shrink-0 whitespace-nowrap" onClick={() => void logout()}>
       Log out
     </button>
   );

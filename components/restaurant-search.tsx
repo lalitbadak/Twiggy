@@ -47,14 +47,35 @@ function Results({ path }: { path: string }) {
   return (
     <ul className="grid gap-4 md:grid-cols-2">
       {data.restaurants.map((place) => (
-        <li key={place.restaurant_id}>
+        <li key={place.restaurant_id} className="enter">
           <Link
             href={`/restaurants/${place.restaurant_id}`}
-            className="card block h-full transition-colors hover:border-amber"
+            className="card lift group block h-full transition duration-200 hover:-translate-y-0.5
+              hover:border-amber/60 hover:shadow-[0_14px_40px_rgb(255_98_31/0.14)]"
           >
             <div className="flex items-start justify-between gap-3">
-              <h2 className="text-lg font-semibold">{place.name}</h2>
-              <span className="tag shrink-0">{place.rating} ★</span>
+              <h2 className="text-base font-semibold sm:text-lg">{place.name}</h2>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span
+                  className="rounded-full border border-amber/40 bg-amber/10 px-2 py-0.5 text-xs
+                    font-medium text-amber"
+                >
+                  {place.rating} ★
+                </span>
+                <svg
+                  aria-hidden
+                  viewBox="0 0 24 24"
+                  className="size-4 text-muted transition group-hover:translate-x-0.5
+                    group-hover:text-amber"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="m9 5 7 7-7 7" />
+                </svg>
+              </div>
             </div>
             <p className="text-xs text-muted">
               {place.cuisine} · about {place.eta_minutes} min · {"₹".repeat(place.price_band)}
@@ -62,9 +83,9 @@ function Results({ path }: { path: string }) {
             {!place.orderable && (
               <p className="mt-1 text-xs text-coral">{place.unavailable[0]?.reason}</p>
             )}
-            <ul className="mt-3 space-y-1 text-sm">
+            <ul className="mt-3 divide-y divide-line border-t border-line text-sm">
               {place.dishes.slice(0, 3).map((dish) => (
-                <li key={dish.dish_id} className="flex justify-between gap-3">
+                <li key={dish.dish_id} className="flex justify-between gap-3 py-1.5">
                   <span className="truncate">{dish.name}</span>
                   <span className="text-muted tabular-nums">{rupees(dish.price)}</span>
                 </li>
@@ -87,8 +108,11 @@ export function RestaurantSearch({ city, diet }: { city: string; diet: Diet }) {
 
   return (
     <div className="space-y-5">
-      <h1 className="text-2xl font-semibold">Restaurants in {city}</h1>
-      <form onSubmit={search} className="card grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <h1 className="text-2xl font-semibold sm:text-3xl">Restaurants in {city}</h1>
+      <form
+        onSubmit={search}
+        className="card grid grid-cols-2 items-end gap-3 !p-4 lg:grid-cols-4"
+      >
         <label className="block">
           <span className="label">Dish or restaurant</span>
           <input className="field" name="query" maxLength={80} placeholder="dosa" />

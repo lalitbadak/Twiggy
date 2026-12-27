@@ -14,7 +14,13 @@ const VEG_LABELS = { veg: "Veg", egg: "Egg", nonveg: "Non-veg" };
 function facts(dish: DishView) {
   return (
     <p className="mt-0.5 flex flex-wrap gap-1.5">
-      <span className={`tag ${dish.veg_type === "veg" ? "!text-amber" : "!text-coral"}`}>
+      <span
+        className={`tag ${
+          dish.veg_type === "veg"
+            ? "!border-amber/40 !text-amber"
+            : "!border-rose-500/40 !text-coral"
+        }`}
+      >
         {VEG_LABELS[dish.veg_type]}
       </span>
       {dish.jain_friendly && <span className="tag">Jain friendly</span>}
@@ -22,7 +28,7 @@ function facts(dish: DishView) {
       {dish.allergens.length > 0 && (
         <span className="tag">Has {dish.allergens.map(allergenLabel).join(", ")}</span>
       )}
-      <span className="tag">{dish.rating} ★</span>
+      <span className="tag !border-amber/40 !bg-amber/10 !text-amber">{dish.rating} ★</span>
     </p>
   );
 }
@@ -74,7 +80,7 @@ export function RestaurantMenu({ id }: { id: string }) {
           <Link href="/restaurants" className="text-xs text-muted hover:text-amber">
             ← All restaurants
           </Link>
-          <h1 className="mt-1 text-3xl font-semibold">{restaurant.name}</h1>
+          <h1 className="mt-1 text-2xl font-semibold sm:text-3xl">{restaurant.name}</h1>
           <p className="text-sm text-muted">
             {restaurant.cuisine} · {restaurant.city} · {restaurant.rating} ★ · open{" "}
             {restaurant.open_hours}
@@ -103,9 +109,9 @@ export function RestaurantMenu({ id }: { id: string }) {
 
         <ul className="card divide-y divide-line !py-1" data-testid="menu">
           {items.map((dish) => (
-            <li key={dish.dish_id} className="flex items-center justify-between gap-3 py-3">
-              <div>
-                <p className="font-medium">{dish.name}</p>
+            <li key={dish.dish_id} className="flex items-center justify-between gap-3 py-3.5">
+              <div className="min-w-0">
+                <p className="font-medium text-white">{dish.name}</p>
                 {facts(dish)}
               </div>
               <div className="flex shrink-0 items-center gap-3">
@@ -148,7 +154,7 @@ export function RestaurantMenu({ id }: { id: string }) {
           </details>
         )}
       </div>
-      <aside className="lg:sticky lg:top-32 lg:self-start">
+      <aside className="lg:sticky lg:top-[calc(var(--header)+1.5rem)] lg:self-start">
         <CartPanel cart={cart} />
       </aside>
     </div>

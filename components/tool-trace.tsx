@@ -57,7 +57,7 @@ export function ToolTrace(props: { text: string; failed: boolean; times: number 
       <span
         aria-hidden
         className={`size-1.5 shrink-0 translate-y-[-1px] rounded-full ${
-          failed ? "bg-coral" : "bg-amber"
+          failed ? "bg-coral" : "bg-amber shadow-[0_0_6px_var(--color-amber)]"
         }`}
       />
       <span>

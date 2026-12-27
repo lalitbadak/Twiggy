@@ -23,16 +23,23 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={submit} method="post" className="card space-y-4">
-      <div className="flex gap-1 rounded-full border border-line p-1 text-sm">
+    <form onSubmit={submit} method="post" className="card space-y-4 sm:!p-7">
+      <div className="relative grid grid-cols-2 rounded-full border border-line bg-char p-1 text-sm">
+        {/* One pill that slides to the chosen side. */}
+        <span
+          aria-hidden
+          className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-linear-to-b
+            from-amber to-ember shadow-[0_2px_12px_rgb(255_98_31/0.4)] transition-transform
+            duration-300 ${signup ? "translate-x-full" : ""}`}
+        />
         {[false, true].map((mode) => (
           <button
             key={String(mode)}
             type="button"
             aria-pressed={signup === mode}
             onClick={() => setSignup(mode)}
-            className={`flex-1 cursor-pointer rounded-full py-1.5 ${
-              signup === mode ? "bg-amber text-char" : "text-muted"
+            className={`relative cursor-pointer rounded-full py-1.5 transition-colors ${
+              signup === mode ? "font-medium text-char" : "text-muted hover:text-white"
             }`}
           >
             {mode ? "Sign up" : "Log in"}

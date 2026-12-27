@@ -114,9 +114,14 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
   }
 
   return (
-    <section className="card" data-testid="cart">
+    <section
+      className="card enter relative overflow-hidden before:absolute before:inset-x-0 before:top-0
+        before:h-0.5 before:bg-linear-to-r before:from-transparent before:via-amber
+        before:to-transparent"
+      data-testid="cart"
+    >
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-lg font-semibold">Your cart</h2>
+        <h2 className="text-base font-semibold">Your cart</h2>
         {view?.restaurant && (
           <span className="truncate text-xs text-muted">{view.restaurant.name}</span>
         )}
@@ -125,7 +130,7 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
       {!view && !cart.error && <p className="mt-3 text-sm text-muted">Loading your cart…</p>}
       {view?.items.length === 0 && <p className="mt-3 text-sm text-muted">Nothing here yet.</p>}
       {view?.order_allergens && (
-        <p className="mt-2 text-xs text-coral" data-testid="order-allergens">
+        <p className="problem mt-3 !text-xs" data-testid="order-allergens">
           For this order only, also avoiding {view.order_allergens.map(allergenLabel).join(", ")}.
         </p>
       )}
@@ -137,12 +142,12 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
 
       <ul className="mt-3 divide-y divide-line">
         {view?.items.map((line) => (
-          <li key={line.dish_id} className="py-2.5">
+          <li key={line.dish_id} className="py-3">
             <div className="flex items-start justify-between gap-3">
-              <span className="text-sm">{line.name}</span>
+              <span className="text-sm font-medium text-white">{line.name}</span>
               <span className="text-sm tabular-nums">{rupees(line.line_total)}</span>
             </div>
-            <div className="mt-1.5 flex items-center gap-2 text-xs text-muted">
+            <div className="mt-2 flex items-center gap-2 text-xs text-muted">
               <button
                 className="btn-ghost size-7 !p-0"
                 disabled={busy}
@@ -179,7 +184,7 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
 
       {view && view.items.length > 0 && (
         <>
-          <div className="mt-3 flex justify-between border-t border-line pt-3 font-medium">
+          <div className="mt-3 flex justify-between border-t border-line pt-3 font-semibold text-white">
             <span>Total</span>
             <span className="tabular-nums" data-testid="cart-total">
               {rupees(view.total)}
@@ -197,7 +202,10 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
       )}
 
       {preview && current && (
-        <div className="mt-4 rounded-xl border border-amber/50 bg-amber/10 p-4" data-testid="preview">
+        <div
+          className="pop mt-4 rounded-2xl border border-amber/40 bg-amber/10 p-4"
+          data-testid="preview"
+        >
           <h3 className="font-semibold text-amber">Order preview</h3>
           <p className="mt-1 text-xs text-muted">{preview.restaurant.name}</p>
           <ul className="mt-2 text-sm">
@@ -268,7 +276,7 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
       )}
 
       {placed && (
-        <p className="mt-3 rounded-xl border border-amber/50 bg-amber/10 px-3 py-2 text-sm">
+        <p className="pop mt-3 rounded-xl border border-amber/40 bg-amber/10 px-3 py-2 text-sm">
           Order placed: {rupees(placed.total)}, about {placed.eta_minutes} minutes.{" "}
           <Link href="/orders" className="text-amber underline">
             Track it
