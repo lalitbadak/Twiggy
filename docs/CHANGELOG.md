@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-27: login and sign-up redesign
+
+- `/login` is now a split screen: the headline over a vegetarian dosa photo (`public/images/thali.webp`, CC0), and the form in a card. On a phone the photo is a short band behind the headline, above the form.
+- The form shows errors inline, has a Show/Hide password button, sends one request at a time and clears errors on switching between Log in and Sign up. API calls and redirects are unchanged.
+- Every page shares one tab icon (`app/icon.svg`).
+
 ## 2026-12-27: V2 QA report fixes
 
 - Words about allergies are no longer recorded as allergens (`saved`, `current`, `same` and the like). Other foods, such as sesame or kiwi, are still recorded, and Genie says it has no data on them.

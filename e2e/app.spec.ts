@@ -60,7 +60,7 @@ test("signing up leads to a profile, which fills the Safety Strip", async () => 
     await expect(button("Create account")).toBeVisible({ timeout: 1000 });
   }).toPass();
   await page.getByLabel("Email").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await button("Create account").click();
   await expect(page).toHaveURL(/\/profile$/);
   await expect(strip()).toHaveText(`Profile incomplete · ${PROMISE}`);
@@ -558,8 +558,8 @@ test("logging out ends the session, and logging in brings it back", async () => 
 
   await page.waitForLoadState("networkidle");
   await page.getByLabel("Email").fill(EMAIL);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await button("Log in to Twiggy").click();
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.locator('form button[type="submit"]').click();
   await expect(strip()).toHaveText(STRIP);
   await expect(page.getByRole("heading", { name: "What are we eating?" })).toBeVisible();
 });
