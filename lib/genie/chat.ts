@@ -12,7 +12,8 @@ import {
   type UIMessageStreamWriter,
 } from "ai";
 import { describeError } from "../api/respond";
-import { setOrderAllergens } from "../commerce/cart";
+import { isKnownAllergen } from "../commerce/allergens";
+import { orderAllergens, setOrderAllergens } from "../commerce/cart";
 import { LARGE_ORDER_RUPEES, type PreviewData } from "../commerce/orders";
 import type { ProfileData } from "../commerce/profile";
 import type { CommerceContext } from "../commerce/types";
@@ -28,7 +29,14 @@ import {
   previewSummary,
   previewWith,
 } from "./guard";
-import { readAllergies, readApproval, words, type Approval } from "./intent";
+import {
+  asksRestrictionChange,
+  mayLift,
+  readAllergies,
+  readApproval,
+  words,
+  type Approval,
+} from "./intent";
 import { cartLine, liveNote, readLive, type Live } from "./live";
 import { instructions, LAST_STEP, NO_MORE_SEARCHES } from "./prompt";
 import { saveMemory, takeMemory, type Pending, type ShownDish, type Taken } from "./state";
@@ -243,15 +251,22 @@ const listed = (words: string[]) => words.map((word) => word.replace("_", " ")).
 interface Heard {
   added: string[];
   lifted: string[];
+  /** It asked to change what is avoided, and nothing changed. */
+  unchanged: boolean;
 }
 
 /** Records what the message said to avoid for this order, before anything reads the cart. */
 async function hear({ ctx, message }: ReplyOptions): Promise<Heard> {
-  const said = readAllergies(message);
-  if (!said) return { added: [], lifted: [] };
-  const changed = await setOrderAllergens(ctx, said);
-  if (!changed.ok) throw new Error(changed.message);
-  return changed.data;
+  const current = mayLift(message) ? await orderAllergens(ctx.db, ctx.user.id) : [];
+  const said = readAllergies(message, current);
+  let done: { added: string[]; lifted: string[] } = { added: [], lifted: [] };
+  if (said) {
+    const changed = await setOrderAllergens(ctx, said);
+    if (!changed.ok) throw new Error(changed.message);
+    done = changed.data;
+  }
+  const nothing = done.added.length === 0 && done.lifted.length === 0;
+  return { ...done, unchanged: nothing && asksRestrictionChange(message, said) };
 }
 
 /** The change in the app's own words, so it doesn't depend on the model mentioning it. */
@@ -261,6 +276,10 @@ function allergyNote({ added, lifted }: Heard, live: Live | null): string | null
     notes.push(
       `For this order I'm also avoiding ${listed(added)}. Your saved profile is unchanged.`,
     );
+    const untracked = added.filter((word) => !isKnownAllergen(word));
+    if (untracked.length > 0) {
+      notes.push(`Twiggy has no allergen data on ${listed(untracked)}.`);
+    }
     const clashes = live?.cart.items.filter((item) =>
       item.blocked.some((block) => block.code === "ALLERGEN_CONFLICT"),
     );
@@ -271,6 +290,23 @@ function allergyNote({ added, lifted }: Heard, live: Live | null): string | null
   }
   if (lifted.length > 0) notes.push(`I've stopped avoiding ${listed(lifted)} for this order.`);
   return notes.join(" ") || null;
+}
+
+/** Said by the app, not the model, so that no change is claimed that did not happen. */
+function unchangedNote(saved: string[], live: Live | null): string {
+  const extra = live?.cart.order_allergens ?? [];
+  return [
+    "I didn't change your allergy restrictions.",
+    extra.length > 0
+      ? `For this order I'm also avoiding ${listed(extra)}.`
+      : "I'm not avoiding anything extra for this order.",
+    saved.length > 0
+      ? `Your saved profile avoids ${listed(saved)}; change that on the Profile page.`
+      : "",
+    "I did nothing else with that message.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 async function converse(
@@ -372,14 +408,30 @@ async function converse(
     sendReasoning: false,
     onError: () => SORRY,
   });
+  /** A refusal in the app's words. */
+  const refusal = () => {
+    const why = turn.refusal();
+    if (!why) return null;
+    const done = turn.changed || heard.added.length > 0 || heard.lifted.length > 0;
+    return `${done ? "Not done:" : "Nothing was changed."} ${why}`;
+  };
+  /** Said before an error, which is the last thing the browser reads. */
+  const explain = () => {
+    const why = reply.trim() ? null : refusal();
+    if (why) say(writer, why);
+  };
   for await (const chunk of chunks) {
     if (chunk.type === "abort") {
       broken = true;
       console.error(`[${requestId}] genie ${signal?.aborted ? "stopped" : "timed out"}`);
+      explain();
       writer.write({ type: "error", errorText: SORRY });
       continue;
     }
-    if (chunk.type === "error") broken = true;
+    if (chunk.type === "error") {
+      broken = true;
+      explain();
+    }
     if (chunk.type === "tool-output-available") {
       const output = chunk.output as Output;
       // Once a change is held, what the model says about it is dropped: the app asks instead.
@@ -418,6 +470,7 @@ async function converse(
   if (leaked && !broken) {
     broken = true;
     console.error(`[${requestId}] genie sent a tool call as text`);
+    explain();
     writer.write({ type: "error", errorText: SORRY });
   }
 
@@ -431,11 +484,17 @@ async function converse(
   if (previewed) show(writer, "preview_order", previewed.input, previewed.outcome);
   // Saved before the question is shown, so a quick "yes" finds it.
   await saveMemory(ctx.db, ctx.user.id, requestId, turn.memory(reply));
-  const closing = [allergyNote(heard, live), turn.notice(explanation), turn.question()]
+  const silent = !reply.trim() || wroteCall;
+  const closing = [
+    allergyNote(heard, live),
+    silent ? refusal() : null,
+    turn.notice(explanation),
+    turn.question(),
+  ]
     .filter(Boolean)
     .join(" ");
   if (closing) say(writer, closing);
-  else if (!reply.trim() || wroteCall) say(writer, NO_REPLY);
+  else if (silent) say(writer, NO_REPLY);
 }
 
 export function genieReply(options: ReplyOptions) {
@@ -457,6 +516,10 @@ export function genieReply(options: ReplyOptions) {
         const refusal = interrupted ? CUT_OFF : whyVoid(offer, memory.offeredAt, live);
         if (refusal) say(writer, refusal);
         else await acceptOffer(writer, options, offer, approval, memory.budget, live);
+      } else if (heard.unchanged) {
+        // The dishes last named can still be pointed at. No offer survives.
+        await saveMemory(ctx.db, ctx.user.id, requestId, { pending: null, shown: memory.shown });
+        say(writer, unchangedNote(options.profile.allergens, live));
       } else {
         await converse(writer, options, memory, live, heard);
       }

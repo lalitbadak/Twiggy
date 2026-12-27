@@ -3,6 +3,7 @@ import * as cancelRoute from "@/app/api/orders/[id]/cancel/route";
 import * as orderRoute from "@/app/api/orders/[id]/route";
 import * as previewRoute from "@/app/api/orders/preview/route";
 import * as ordersRoute from "@/app/api/orders/route";
+import * as profileRoute from "@/app/api/profile/route";
 import {
   cancelOneOrder,
   createCartItem,
@@ -186,6 +187,24 @@ describe("preview and place", () => {
       after(11 * MINUTE),
     );
     await expectRefusal(late, 409, "CONFIRMATION_EXPIRED");
+  });
+
+  it("voids a preview when the profile's diet, allergens, city or address changes", async () => {
+    const profile = { diet: "nonveg", allergens: [], budget: 500, city: "Bengaluru", address: "1 Road" };
+    const save = (cookie: string, change: object) =>
+      profileRoute.PUT(req("PUT", "/api/profile", cookie, { ...profile, ...change }));
+
+    const cookie = await signIn({ address: "1 Road" });
+    const confirmation_id = await confirmationFor(cookie);
+    // The cart has no egg, so only the voiding stops this order.
+    expect((await save(cookie, { allergens: ["egg"] })).status).toBe(200);
+    await expectRefusal(await place(cookie, { confirmation_id }), 409, "CONFIRMATION_EXPIRED");
+
+    // A new budget is not a safety change.
+    const other = await signIn({ address: "1 Road" });
+    const kept = await confirmationFor(other);
+    expect((await save(other, { budget: 900 })).status).toBe(200);
+    expect((await place(other, { confirmation_id: kept })).status).toBe(201);
   });
 
   it("needs a confirmation id of the caller's own", async () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
 import type { DishView, MenuData } from "@/lib/commerce/search";
 import { api, ApiError, messageOf } from "@/lib/web/api";
@@ -28,7 +28,7 @@ function facts(dish: DishView) {
       {dish.allergens.length > 0 && (
         <span className="tag">Has {dish.allergens.map(allergenLabel).join(", ")}</span>
       )}
-      <span className="tag !border-amber/40 !bg-amber/10 !text-amber">{dish.rating} ★</span>
+      <span className="tag !border-amber/40 !bg-amber/10 !text-amber">Dish {dish.rating} ★</span>
     </p>
   );
 }
@@ -45,6 +45,16 @@ export function RestaurantMenu({ id }: { id: string }) {
 
   const problem = cartProblem(kept, cart.data?.version, adding);
   if (problem !== kept) setProblem(problem);
+
+  // What this order avoids decides what the menu offers, so a change to it reloads the menu.
+  const avoided = cart.data?.order_allergens?.join() ?? "";
+  const shownFor = useRef("");
+  const reload = menu.refresh;
+  useEffect(() => {
+    if (shownFor.current === avoided) return;
+    shownFor.current = avoided;
+    void reload();
+  }, [avoided, reload]);
 
   async function add(dish: DishView, replaceCart = false) {
     setAdding(true);
@@ -82,7 +92,7 @@ export function RestaurantMenu({ id }: { id: string }) {
           </Link>
           <h1 className="mt-1 text-2xl font-semibold sm:text-3xl">{restaurant.name}</h1>
           <p className="text-sm text-muted">
-            {restaurant.cuisine} · {restaurant.city} · {restaurant.rating} ★ · open{" "}
+            {restaurant.cuisine} · {restaurant.city} · Restaurant {restaurant.rating} ★ · open{" "}
             {restaurant.open_hours}
           </p>
         </header>

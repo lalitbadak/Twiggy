@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ALLERGENS, isKnownAllergen, normalizeAllergens } from "../commerce/allergens";
 import { CITIES, canonicalCity } from "../commerce/cities";
 import { forgetShown, markOfferStale } from "../commerce/offers";
+import { voidPreviews } from "../commerce/orders";
 import type { Db } from "../db";
 import { dietType, users } from "../db/schema";
 import {
@@ -136,15 +137,21 @@ export async function updateProfile(db: Db, request: Request, now = new Date()) 
     );
   }
 
-  const [updated] = await db
-    .update(users)
-    .set({ ...body.data, city, allergens, profileCompleted: true })
-    .where(eq(users.id, user.id))
-    .returning();
-  // An offer Genie made depends on these four, so a change to one of them voids it.
+  // A preview and an offer Genie made depend on these four, so a change to one voids both.
   const matters = (row: typeof user) =>
     JSON.stringify([row.diet, row.allergens, row.city, row.address]);
-  if (matters(user) !== matters(updated)) await markOfferStale(db, user.id);
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(users)
+      .set({ ...body.data, city, allergens, profileCompleted: true })
+      .where(eq(users.id, user.id))
+      .returning();
+    if (matters(user) !== matters(row)) {
+      await voidPreviews(tx, user.id);
+      await markOfferStale(tx, user.id);
+    }
+    return row;
+  });
   if (user.city !== updated.city) await forgetShown(db, user.id);
   return json(profile(updated));
 }

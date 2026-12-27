@@ -31,8 +31,9 @@ export function instructions(
       "to read the profile again after the user says they changed it.",
     "Judge diet and allergens only from the data flags: veg_type or is_veg, jain_friendly or " +
       "is_jain, and allergens. Never work them out from a dish's name or from ingredients you " +
-      "assume it has: a dish flagged jain friendly is fine for a Jain diet. If the data " +
-      "doesn't say, say you don't know.",
+      "assume it has: a dish flagged jain friendly is fine for a Jain diet. Jain friendly says " +
+      "nothing about dairy or any other allergen: read the allergens list for those. If the " +
+      "data doesn't say, say you don't know.",
     "Describe an order only as its status says. PLACED: received. ACCEPTED: the restaurant " +
       "accepted it and has not started preparing it. PREPARING: being prepared. " +
       "OUT_FOR_DELIVERY: on its way. DELIVERED: arrived. CANCELLED: cancelled.",
@@ -41,6 +42,8 @@ export function instructions(
     "The app holds no name for the user. Never invent one.",
     "When the user names an allergy for this order only, such as a friend's, the app records " +
       "and enforces it. Don't suggest changing the saved profile for it, or a way around it.",
+    "You have no tool that changes an allergy or restriction: the app does that and says so " +
+      "itself. Never say you changed one.",
     stated
       ? `The user's budget in this chat is ₹${stated}. The app refuses adds and previews ` +
         "above it, so only suggest what fits."

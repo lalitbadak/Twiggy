@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db";
 import { dishes, restaurants } from "../db/schema";
+import { orderAllergens } from "./cart";
 import { canonicalCity, type City } from "./cities";
 import { deliveryPoint, resolveSettings, travelMinutes } from "./delivery";
 import {
@@ -298,7 +299,12 @@ export async function getMenu(ctx: CommerceContext, input: MenuInput): Promise<R
   if (!restaurant) return refuse("NOT_FOUND", "No such restaurant.");
 
   const profile = loaded.data;
-  const rules = buildRules(profile, parsed.data);
+  // What was named for this order is left out here too, as adding it to the cart would be.
+  const avoided = await orderAllergens(ctx.db, ctx.user.id);
+  const rules = buildRules(profile, {
+    ...parsed.data,
+    exclude_allergens: [...(parsed.data.exclude_allergens ?? []), ...avoided],
+  });
   const travel =
     restaurant.city === rules.city ? travelMinutes(restaurant, deliveryPoint(profile)) : null;
   const rows = await ctx.db

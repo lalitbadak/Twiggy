@@ -60,7 +60,7 @@ function Results({ path }: { path: string }) {
                   className="rounded-full border border-amber/40 bg-amber/10 px-2 py-0.5 text-xs
                     font-medium text-amber"
                 >
-                  {place.rating} ★
+                  Restaurant {place.rating} ★
                 </span>
                 <svg
                   aria-hidden

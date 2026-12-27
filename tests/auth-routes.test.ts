@@ -144,6 +144,20 @@ describe("signup", () => {
   );
 
   it(
+    "keeps the first password when the same email signs up again",
+    async () => {
+      await createAccount("kept@example.com");
+      const second = { email: " Kept@Example.com ", password: "another-password" };
+      expect((await signup(db, request({ body: second }))).status).toBe(409);
+
+      const first = { email: "kept@example.com", password: PASSWORD };
+      expect((await login(db, request({ body: first }))).status).toBe(200);
+      expect((await login(db, request({ body: second }))).status).toBe(401);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "allows 10 attempts an hour per address",
     async () => {
       const ip = freshIp();

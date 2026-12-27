@@ -364,6 +364,13 @@ export function createTurn(options: {
     !(previous.kind === "calls" && onlyCancels(previous.calls)) &&
     !(previous.stale && words(message).includes("order"));
 
+  // A change offered with a preview, asked about again, still has that preview to come.
+  const offeredWithPreview =
+    previous?.kind === "calls" && previous.then_preview ? previous : null;
+  let askedAgain = false;
+  const wantsIt = () => previewWanted || askedAgain;
+  const dontOrder = () => noOrder || (askedAgain && offeredWithPreview?.no_order === true);
+
   async function cartNow() {
     const cart = await getCart(ctx);
     return cart.ok ? cart.data : null;
@@ -477,9 +484,13 @@ export function createTurn(options: {
     return results.at(-1)!.outcome;
   }
 
+  /** The latest refusal, for a reply in which the model says nothing about it. */
+  let lastRefusal: string | null = null;
+
   /** A refusal for the stated budget is also told to the user in the app's own words. */
   function refused(failure: ToolError): ToolError {
     if (budget !== null && failure.code === "OVER_BUDGET") overBudget.add(failure.error);
+    else if (failure.code !== "INTERNAL") lastRefusal = failure.error;
     return failure;
   }
 
@@ -533,7 +544,7 @@ export function createTurn(options: {
       if (held.length > 0 || staged.length > 0) {
         // An attempt that is refused here ends earlier previews, like one the engine refuses.
         await ctx.db.transaction((tx) => voidPreviews(tx, ctx.user.id));
-        const then = previewWanted ? " The app will preview it after that." : "";
+        const then = wantsIt() ? " The app will preview it after that." : "";
         const error =
           held.length > 0
             ? `The user has to confirm the change first.${then}`
@@ -545,6 +556,11 @@ export function createTurn(options: {
     }
     const changing = CHANGING.has(tool.name);
     const adding = tool.name === "add_to_cart";
+    askedAgain ||=
+      changing &&
+      !!offeredWithPreview?.calls.some(
+        (call) => call.tool === tool.name && call.input.dish_id === input.dish_id,
+      );
     // Once something is held, later changes wait with it, so they happen in order or not at all.
     // A second add of the same dish is asked about: the user asked once.
     const direct =
@@ -634,7 +650,7 @@ export function createTurn(options: {
         if (kept.length < held.length) unremoved = `Nothing was removed: ${failedAdd}`;
         held.splice(0, held.length, ...kept);
       }
-      if (!previewWanted || previewTried || !changed || held.length > 0) return null;
+      if (!wantsIt() || previewTried || !changed || held.length > 0) return null;
       const outcome = await previewWith(ctx, requestId, {}, budget, cleared);
       if (outcome.ok) {
         preview = outcome.data as unknown as PreviewData;
@@ -663,13 +679,13 @@ export function createTurn(options: {
             kind: "calls",
             calls,
             cart_version: heldVersion,
-            ...(previewWanted && !onlyCancels(calls) && { then_preview: true }),
-            ...(previewWanted && noOrder && !onlyCancels(calls) && { no_order: true }),
+            ...(wantsIt() && !onlyCancels(calls) && { then_preview: true }),
+            ...(wantsIt() && dontOrder() && !onlyCancels(calls) && { no_order: true }),
           },
           shown: named,
         };
       }
-      if (!preview || noOrder) return { pending: null, shown: named };
+      if (!preview || dontOrder()) return { pending: null, shown: named };
       const { confirmation_id, total } = preview;
       return {
         pending: { kind: "order", confirmation_id, total, asked_twice: false },
@@ -681,15 +697,25 @@ export function createTurn(options: {
     question(): string | null {
       if (held.length > 0) {
         const offers = held.map((call) => call.offer).join(", then ");
-        const then = previewWanted && !onlyCancels(held) ? ", and I'll show the preview" : "";
+        const then = wantsIt() && !onlyCancels(held) ? ", and I'll show the preview" : "";
         return `${offers[0].toUpperCase()}${offers.slice(1)}? Reply yes${then}.`;
       }
       if (preview) {
-        return noOrder ? `${previewSummary(preview)} ${NOT_PLACED}` : previewQuestion(preview);
+        return dontOrder() ? `${previewSummary(preview)} ${NOT_PLACED}` : previewQuestion(preview);
       }
       return lapsed
         ? 'The cart changed after that preview. Say "checkout" to see it again.'
         : null;
+    },
+
+    /** Why the latest call was refused, unless the notice already says it. */
+    refusal(): string | null {
+      return lastRefusal && !unremoved?.includes(lastRefusal) ? lastRefusal : null;
+    },
+
+    /** Whether this reply has already changed the cart. */
+    get changed() {
+      return changed;
     },
 
     /** What the app has to say itself: what wasn't removed, or what the budget stopped. */

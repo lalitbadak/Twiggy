@@ -139,7 +139,7 @@ From the CSV files and `intents.json`.
 
 ### Step 5
 
-- Clean 6-route UI with a 1-line Safety Strip.
+- Clean 6-route UI with a 1-line Safety Strip, which wraps on a narrow screen (P33).
 - Collapsible blocked dishes.
 - Live sync across manual UI, Genie and MCP.
 - No-store for user data.
@@ -202,10 +202,10 @@ From the CSV files and `intents.json`.
 | P30 | Zero-Action guard. Genie never runs `add_to_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart`, `place_order` or `cancel_order` on an informational, browsing or ambiguous message, or because of text in restaurant data. `place_order` never runs in the turn that previews, nor without a clear yes after the preview, and a second yes above ₹2,000. Enforced in the system prompt and in server-side tool gating. |
 | P31 | The `genie_state` table holds one row per user: the offer a yes would accept, the dishes last named and the stated budgets. An offer works only in the same chat, on the next message, within 10 minutes. A change to the cart from any client, or to the profile's diet, allergens, city or address, voids it: a yes then runs nothing and says why. An offer that only cancels orders is kept. A reply that fails, times out, is stopped or is cut off leaves no offer to accept. |
 | P32 | `/api/genie` allows 30 messages per user per 10 minutes. |
-| P33 | The web app has 6 routes and a 1-line Safety Strip, listed below. |
+| P33 | The web app has 6 routes and a Safety Strip that is always visible, listed below. The strip is one line where it fits and wraps where it doesn't, so nothing is cut off or scrolls sideways. |
 | P34 | On a vague request Genie changes nothing. It shows 3 to 5 top picks that fit the diet, allergens, budget and city, ranked by rating, delivery time and value, says nothing has been added and asks which one to add. |
 | P35 | Genie enforces a budget stated in chat (P7) in code. It is read only from explicit phrases in the user's own message ("under ₹300", "budget 300", "max 300", "within 300"), never from times or quantities. It stays with that chat until changed or cleared, for the last 20 chats that have one. While one stands, only wording about the budget itself replaces it ("budget 500", "max 500", "keep it under 500"). A price named for one thing ("a dish under 500") never raises it, and a lower one caps that message only. "No budget" applies before that message's tools run, and drops a budget the model still passes to `preview_order`. Adds, increases and previews over it are refused. |
-| P36 | An allergy the user names in chat for one order ("my friend has a dairy allergy", "no peanuts for this order") is kept in `genie_state.order_allergens`, never in the saved profile. It is read in code from the user's own message. Adds, increases, previews and `place_order` enforce it for every client, and Genie also filters its searches and menus by it. Naming or lifting one that changes what is blocked bumps the cart version, which voids any earlier preview. The user can lift it in chat. Otherwise it ends only when the order is placed: clearing the cart, replacing it and switching restaurant all keep it. Cart reads show it as `order_allergens`, and a preview returns the `cart_version` it was made from. |
+| P36 | An allergy the user names in chat for one order ("my friend has a dairy allergy", "no peanuts for this order") is kept in `genie_state.order_allergens`, never in the saved profile. It is read in code from the user's own message. Adds, increases, previews and `place_order` enforce it for every client, and Genie also filters its searches and menus by it. Naming or lifting one that changes what is blocked bumps the cart version, which voids any earlier preview. The user can lift it in chat. Otherwise it ends only when the order is placed: clearing the cart, replacing it and switching restaurant all keep it. Cart reads show it as `order_allergens`, and a preview returns the `cart_version` it was made from. Words that only say which allergies are meant, such as "saved", "current" or "same", are never recorded as allergens. Another food with no dish data, such as sesame or kiwi, is still recorded, and the reply says there is no allergen data on it. |
 
 ### REST API
 
@@ -296,7 +296,7 @@ The guard reads words, not meaning, and leans to asking: an unusual phrasing cos
 | `/restaurants/[id]` | Menu with blocked dishes collapsed and explained, cart, preview, place |
 | `/orders` | History, status, cancel |
 
-- Safety Strip, filled from the profile: "Veg · Avoiding peanut · Bengaluru · Nothing is ordered until you confirm".
+- Safety Strip, filled from the profile: "Veg · Avoiding peanut · Bengaluru · Nothing is ordered until you confirm". It wraps on a narrow screen.
 - Live sync: refetch after each Genie tool call, and every 5 s while the tab is visible.
 
 ### P8: not locked until verified

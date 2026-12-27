@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-27: V2 QA report fixes
+
+- Words about allergies are no longer recorded as allergens (`saved`, `current`, `same` and the like). Other foods, such as sesame or kiwi, are still recorded, and Genie says it has no data on them.
+- `stop avoiding`, `remove saved` and `reset order-only exclusions` now lift what is named. `stop avoiding peanut` used to add peanut. The saved profile is never changed.
+- When a message asks to change a restriction and nothing changes, the app says so itself and does not call the model.
+- A refused change is explained in the app's words when the model says nothing or fails.
+- `Yes, please go ahead and add both of them` is accepted, and a preview asked for with a change stays with the offer when the change is asked about again.
+- Changing diet, allergens, city or address on the Profile page now voids open previews, not only Genie's offer. A budget change does not.
+- A menu also leaves out what this order rules out, on the web, REST and MCP, and the open page reloads when that changes.
+- Ratings are labelled `Restaurant` or `Dish`.
+- The Safety Strip stays on one line where it fits and wraps where it doesn't, instead of scrolling sideways. This replaces the one-line rule (P33), as approved.
+- A Hinglish removal that names a food lifts only that food. `moongfali ki allergy hata do` used to lift every allergy for the order and keep peanut. `allergy hata do`, naming no food, still lifts all. One existing test expected the old reading for two foods and was changed.
+- `docs/SPEC.md` records that the strip may wrap and that words such as `saved` are never allergens.
+- The model is told that Jain friendly says nothing about dairy, and that it has no tool that changes a restriction. Not checked against a live model.
+- The duplicate and count report did not reproduce, and account isolation already held. Only a duplicate-signup test was added for it.
+- Added 38 tests. One browser test gained a 345 px strip check and another two rating checks.
+- `typecheck`, `lint`, `test` (1229 passed) and `build` passed. Before the Hinglish fix, `e2e/app.spec.ts` passed 16 of 16 on a throwaway local database, and the layout was checked in Chromium at 360 px and 1280 px. No live model or production database was used.
+- Committed and pushed.
+
 ## 2026-12-27: Solar Obsidian and Amber Aura UI
 
 - New colours, background aura, buttons and focus rings from `app/globals.css`, across Login, Genie and cart, Restaurants and menu, Orders and Profile.

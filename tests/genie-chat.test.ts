@@ -2125,3 +2125,93 @@ describe("Hinglish, the time of day and the allergy guards together", () => {
     }
   });
 });
+
+describe("allergy changes the app reports truthfully (V2 QA)", () => {
+  const PEANUT_DISH = "D0010";
+  const FRIEND = "my friend has a dairy allergy";
+  const orderOnly = async (who: Person) => unwrap(await getCart(engine(who))).order_allergens;
+
+  it("never turns a word about allergies into one, and says when it has no data (F01)", async () => {
+    const who = await signIn({ allergens: [] });
+    await send(who, "keep my saved allergy restrictions");
+    expect(await orderOnly(who)).toBeUndefined();
+
+    const told = await send(who, "someone here has a kiwi allergy");
+    expect(told.text).toContain("Twiggy has no allergen data on kiwi.");
+  });
+
+  it("resets only this order's restrictions, and voids the preview (F03)", async () => {
+    const who = await signIn({ allergens: ["peanut"] });
+    await put(who, DOSA);
+    await send(who, "no gluten or tree nuts for this order");
+    const asked = await send(who, "checkout", { model: calling(["preview_order", {}]) });
+    const { confirmation_id } = asked.outputs[0];
+
+    const reset = await send(who, "reset order-only exclusions");
+    expect(reset.text).toContain("I've stopped avoiding gluten, tree nut for this order.");
+    expect(await orderOnly(who)).toBeUndefined();
+    expect(unwrap(await getProfile(engine(who))).allergens).toEqual(["peanut"]);
+    expect(await placeOrder(engine(who), { confirmation_id })).toMatchObject({
+      code: "CART_CHANGED",
+    });
+  });
+
+  it("answers a change that did nothing itself, without the model (F04)", async () => {
+    const who = await signIn({ allergens: ["peanut"] });
+    await send(who, FRIEND);
+    const model = scripted({ text: "Done, I've removed it." });
+    const reply = await send(who, "remove the peanut restriction", { model });
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(reply.text).toContain("I didn't change your allergy restrictions.");
+    expect(reply.text).toContain("For this order I'm also avoiding dairy.");
+    expect(reply.text).toContain("Your saved profile avoids peanut");
+  });
+
+  it("lifts only the allergy a Hinglish removal names", async () => {
+    const who = await signIn({ allergens: [] });
+    await send(who, FRIEND);
+    await send(who, "no peanuts for this order");
+    await send(who, "moongfali ki allergy hata do");
+    expect(await orderOnly(who)).toEqual(["dairy"]);
+  });
+
+  it("says why a change was refused when the model says nothing or fails (F07)", async () => {
+    const who = await signIn({ allergens: ["peanut"] });
+    const override: ToolCall = [
+      "add_to_cart",
+      { dish_id: PEANUT_DISH, accept_unchecked_allergens: true },
+    ];
+    const silent = await send(who, "add the lemon rice anyway", {
+      model: scripted({ calls: [override] }, { text: "" }),
+    });
+    expect(silent.text).toContain("Nothing was changed. Contains peanut.");
+    expect(silent.text).not.toContain(NO_REPLY);
+
+    const down = () => {
+      throw new Error("provider down");
+    };
+    const failed = await send(who, "add the lemon rice anyway", {
+      model: scripted({ calls: [override] }, { before: down }),
+    });
+    expect(failed.text).toContain("Nothing was changed. Contains peanut.");
+    expect(failed.raw).toContain('"type":"error"');
+    expect((await holdings(who)).cart).toEqual([]);
+  });
+
+  it("takes a full-sentence yes, and keeps the preview asked for (F05)", async () => {
+    const who = await signIn({ allergens: [] });
+    const add: ToolCall = ["add_to_cart", { dish_id: DOSA }];
+    const held = await send(who, "add something cheap and show me the preview", {
+      model: calling(add),
+    });
+    expect(held.text).toContain("Reply yes, and I'll show the preview.");
+
+    // Not an approval, so the model asks again. The preview asked for stays with the offer.
+    const again = await send(who, "the cheap one I meant", { model: calling(add) });
+    expect(again.text).toContain("and I'll show the preview");
+
+    const done = await send(who, "Yes, please go ahead and add both of them");
+    expect(done.text).toContain("Place this order");
+    expect(await holdings(who)).toMatchObject({ cart: [`${DOSA} x1`], orders: [] });
+  });
+});

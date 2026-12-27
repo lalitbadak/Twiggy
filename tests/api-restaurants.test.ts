@@ -18,9 +18,11 @@ import * as menuRoute from "@/app/api/restaurants/[id]/menu/route";
 import * as restaurantsRoute from "@/app/api/restaurants/route";
 import { withRequestId } from "@/lib/api/respond";
 import { SESSION_COOKIE } from "@/lib/auth/request";
+import { setOrderAllergens } from "@/lib/commerce/cart";
 import { findUserByToken, hashToken, issueToken } from "@/lib/auth/tokens";
 import type { Db } from "@/lib/db";
 import {
+  contextFor,
   createCatalogDb,
   createUser,
   descriptionsIn,
@@ -171,6 +173,19 @@ describe("GET /api/restaurants", () => {
 });
 
 describe("GET /api/restaurants/[id]/menu", () => {
+  it("hides what this order rules out, as adding it would (F06)", async () => {
+    // D1730 is a tree-nut salad at R070 in Hyderabad.
+    const user = await createUser(db, { diet: "veg", city: "Hyderabad" });
+    const { token } = await issueToken(db, user.id, "session");
+    await setOrderAllergens(contextFor(db, user), { add: ["tree_nut"], lift: [] });
+    const data = await (await menu(`${SESSION_COOKIE}=${token}`, "R070")).json();
+
+    const ids = (dishes: { dish_id: string }[]) => dishes.map((dish) => dish.dish_id);
+    expect(ids(data.items)).not.toContain("D1730");
+    const hidden = data.blocked.find((dish: { dish_id: string }) => dish.dish_id === "D1730");
+    expect(hidden.reasons).toMatchObject([{ code: "ALLERGEN_CONFLICT" }]);
+  });
+
   it("splits the menu by the user's diet and the query", async () => {
     const response = await menu(await signIn({ diet: "veg" }), "R001", "?exclude_allergens=peanut");
     expect(response.status).toBe(200);

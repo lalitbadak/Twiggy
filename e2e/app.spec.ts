@@ -107,6 +107,9 @@ test("search finds restaurants, and no description is ever shown", async () => {
 test("a menu folds away unsafe dishes and says why", async () => {
   await page.goto("/restaurants/R001");
   await expect(page.getByTestId("menu")).toContainText(DOSA);
+  // A restaurant's rating and a dish's rating say which they are.
+  await expect(page.getByRole("main")).toContainText(/Restaurant \d(\.\d)? ★/);
+  await expect(page.getByTestId("menu")).toContainText(/Dish \d(\.\d)? ★/);
   await expect(page.getByTestId("menu")).not.toContainText("Chettinad Chicken");
   await expect(page.getByTestId("menu")).not.toContainText("Lemon Rice");
 
@@ -258,6 +261,10 @@ test("Genie's replies stream in, and its preview is confirmed by a click", async
   expect(await strip().evaluate(hidden)).toBeLessThanOrEqual(0);
   expect(await page.getByRole("navigation").getByRole("list").evaluate(hidden)).toBe(0);
   expect(await page.locator("html").evaluate(hidden)).toBeLessThanOrEqual(0);
+  // A 360 px phone with a scrollbar leaves 345 px. The strip wraps rather than cutting off.
+  await page.setViewportSize({ width: 345, height: 740 });
+  expect(await strip().evaluate(hidden)).toBeLessThanOrEqual(0);
+  await expect(strip()).toHaveText(STRIP);
   await page.setViewportSize({ width: 1280, height: 720 });
 
   // Genie places it. The old preview must not come back when the same dish is added again.

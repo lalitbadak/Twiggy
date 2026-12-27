@@ -1,11 +1,10 @@
-/** Always visible, always one line (P33). A long allergen list scrolls sideways on a phone. */
+/** Always visible (P33). One line where it fits; it wraps on a phone, so nothing is cut off. */
 export function SafetyStrip({ text }: { text: string }) {
   return (
     <p
       data-testid="safety-strip"
-      className="h-7 overflow-x-auto overflow-y-hidden border-b border-line bg-void px-2
-        text-center text-[11px] leading-[27px] whitespace-nowrap text-cream max-sm:tracking-tight
-        sm:px-4 sm:text-xs"
+      className="min-h-7 border-b border-line bg-void px-2 py-1 text-center text-[11px]
+        leading-[19px] text-balance text-cream max-sm:tracking-tight sm:px-4 sm:text-xs"
     >
       <span
         aria-hidden
