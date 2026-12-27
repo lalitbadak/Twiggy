@@ -121,6 +121,8 @@ function checkOrder(
 export interface PreviewData {
   confirmation_id: string;
   expires_at: string;
+  /** The cart this describes. Any later change to the cart voids the confirmation. */
+  cart_version: number;
   restaurant: { restaurant_id: string; name: string };
   items: ReturnType<typeof itemViews>;
   total: number;
@@ -148,10 +150,12 @@ export async function previewOrder(
     if (!loaded.ok) return loaded;
     const profile = loaded.data;
     const cart = await lockCart(tx, userId);
-    const { restaurant, lines } = await loadCart(tx, userId);
+    const { restaurant, lines, orderAllergens } = await loadCart(tx, userId);
     if (!restaurant || lines.length === 0) return refuse("EMPTY_CART", "Your cart is empty.");
 
-    const rules = buildRules(profile, { exclude_allergens });
+    const rules = buildRules(profile, {
+      exclude_allergens: [...orderAllergens, ...exclude_allergens],
+    });
     const refusal = checkOrder(rules, restaurant, lines, now, settings);
     if (refusal) return refusal;
     if (rules.unchecked.length > 0 && !accept_unchecked_allergens) {
@@ -206,6 +210,7 @@ export async function previewOrder(
     return ok({
       confirmation_id: confirmation.id,
       expires_at: confirmation.expiresAt.toISOString(),
+      cart_version: cart.version,
       restaurant: { restaurant_id: restaurant.id, name: restaurant.name },
       items: itemViews(items),
       total,
@@ -304,9 +309,11 @@ export async function placeOrder(
       return refuse("DELIVERY_CHANGED", "Your delivery address changed. Preview again.");
     }
 
-    const { restaurant, lines } = await loadCart(tx, userId);
+    const { restaurant, lines, orderAllergens } = await loadCart(tx, userId);
     if (!restaurant || lines.length === 0) return changed();
-    const rules = buildRules(profile, { exclude_allergens: snapshot.excludeAllergens });
+    const rules = buildRules(profile, {
+      exclude_allergens: [...orderAllergens, ...snapshot.excludeAllergens],
+    });
     const refusal = checkOrder(rules, restaurant, lines, now, settings);
     if (refusal) return refusal;
     const unaccepted = rules.unchecked.filter((w) => !snapshot.acceptedUnchecked.includes(w));

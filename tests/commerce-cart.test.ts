@@ -222,3 +222,30 @@ describe("isolation and profile gate", () => {
     }
   });
 });
+
+describe("quantity limits (DEF-21)", () => {
+  const DOSA = "D0001";
+  const shopper = async () => contextFor(db, await createUser(db));
+
+  it.each([
+    [0, "INVALID_INPUT"],
+    [-1, "INVALID_INPUT"],
+    [1.5, "INVALID_INPUT"],
+    [50, "OK"],
+    [51, "QUANTITY_LIMIT"],
+  ])("adding %s of a dish answers %s", async (quantity, code) => {
+    expect(codeOf(await addItem(await shopper(), { dish_id: DOSA, quantity }))).toBe(code);
+  });
+
+  it.each([
+    [0, "OK"],
+    [-1, "INVALID_INPUT"],
+    [1.5, "INVALID_INPUT"],
+    [50, "OK"],
+    [51, "QUANTITY_LIMIT"],
+  ])("setting a quantity of %s answers %s", async (quantity, code) => {
+    const ctx = await shopper();
+    unwrap(await addItem(ctx, { dish_id: DOSA }));
+    expect(codeOf(await setQuantity(ctx, { dish_id: DOSA, quantity }))).toBe(code);
+  });
+});

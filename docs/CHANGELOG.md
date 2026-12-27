@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-27: Step 2, safety, preview validity and schema parity
+
+- DEF-09: questions and look-ups no longer count as asking for a change ("the price of X", "how to cancel", "without changing anything"). A change the model still tries is only offered, for a yes (`lib/genie/intent.ts`).
+- DEF-01 (P36): allergies named for one order are stored apart from the profile, enforced by the engine at add, preview and place, void earlier previews, and end when the order is placed, the cart is cleared or the user lifts them.
+- DEF-12/19: a preview carries its cart version. The cart panel offers Confirm only while the preview is unexpired, matches the cart and the restaurant can be ordered from (`lib/web/format.ts`).
+- DEF-21: the tool schemas state a maximum quantity of 50. The engine refuses 51 or more with `QUANTITY_LIMIT`, as before, and the validator still rejects above 1000.
+- Added migration `0003` (`genie_state.order_allergens`). Applied to Neon: the column exists, 11 tables, catalog counts unchanged.
+- Added P36 to `docs/SPEC.md`.
+- Updated one end-to-end assertion: a preview spent elsewhere is now withdrawn from the cart panel, not refused on a click.
+- `typecheck`, `lint`, `test` (645 passed), `build` and the end-to-end suite on Neon (16 passed, one temporary user, removed afterwards) all passed.
+- No end-to-end test shows the one-order allergy line in the cart panel. Genie has still not run against a real model.
+- Committed, not pushed.
+
 ## 2026-12-27: Hardening and unified-system pass
 
 - A cart change from anywhere (web, REST, MCP, placing an order) and a change of diet, allergens, city or address now mark Genie's pending offer stale (`lib/commerce/offers.ts`). A "yes" to a stale order preview or held change does nothing, except a cancel offer. No migration.

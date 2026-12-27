@@ -45,6 +45,9 @@ export function liveNote(live: Live | null): string {
         : {
             restaurant_id: cart.restaurant?.restaurant_id,
             restaurant: cart.restaurant?.name,
+            cannot_be_ordered: cart.restaurant?.orderable
+              ? undefined
+              : cart.restaurant?.unavailable.map((block) => block.reason),
             items: cart.items.map(({ dish_id, name, quantity, unit_price, blocked }) => ({
               dish_id,
               name,
@@ -54,6 +57,7 @@ export function liveNote(live: Live | null): string {
             })),
             total: cart.total,
           },
+    avoid_for_this_order_only: cart.order_allergens,
     recent_orders: orders.map((order) => ({
       order_id: order.order_id,
       status: order.status,

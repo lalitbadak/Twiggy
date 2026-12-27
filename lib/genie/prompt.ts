@@ -12,6 +12,8 @@ export function instructions(
     `The user's profile: diet ${diet}; allergens ${allergens.join(", ") || "none"}; city ` +
       `${city}; usual budget ${budget ? `₹${budget}` : "not set"}.`,
     "The app enforces the diet, allergens and city. Never suggest a way around them.",
+    "When the user names an allergy for this order only, such as a friend's, the app records " +
+      "and enforces it. Don't suggest changing the saved profile for it, or a way around it.",
     stated
       ? `The user's budget in this chat is ₹${stated}. The app refuses adds and previews ` +
         "above it, so only suggest what fits."

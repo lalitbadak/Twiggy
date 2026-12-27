@@ -136,15 +136,25 @@ const safetyChoices = {
     .describe("Only after the user agrees to go ahead despite allergens with no dish data."),
 };
 
+/** The most of one dish a cart can hold (OS1). */
+export const MAX_QUANTITY = 50;
+
+// The tool schemas advertise the cart's maximum. The engine is what enforces it, so that more
+// than 50 is refused as QUANTITY_LIMIT on every route. Only absurd numbers fail validation.
+const quantityFrom = (least: number) =>
+  z.int().min(least).max(1000).meta({ maximum: MAX_QUANTITY });
+
 export const addItemInput = z.object({
   dish_id: dishId,
-  quantity: z.int().min(1).max(1000).default(1).describe("How many to add, on top of the cart."),
+  quantity: quantityFrom(1)
+    .default(1)
+    .describe("How many to add, on top of the cart. A cart holds at most 50 of a dish."),
   ...safetyChoices,
 });
 
 export const setQuantityInput = z.object({
   dish_id: dishId,
-  quantity: z.int().min(0).max(1000).describe("The new quantity. 0 removes the dish."),
+  quantity: quantityFrom(0).describe("The new quantity, at most 50. 0 removes the dish."),
   ...safetyChoices,
 });
 

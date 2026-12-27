@@ -1,6 +1,7 @@
 // The Zero-Action guard's reading of the user's own message (P30). Only that message is ever
 // passed in: no tool result, restaurant data or chat history. When in doubt the answer is no,
-// which costs the user one "yes".
+// which costs the user one "yes". Allergies named for one order are read here too (P36).
+import { isKnownAllergen, normalizeAllergens } from "../commerce/allergens";
 
 export type Change = "add" | "update" | "remove" | "clear" | "cancel";
 
@@ -84,9 +85,37 @@ function isQuestion(clause: string[]): boolean {
   return ASKING.test(clause.slice(Math.max(start, 0)).join(" ")) || clause.includes("kya");
 }
 
+/** "Just asking", "without changing anything": nothing in such a message asks for a change. */
+const READ_ONLY =
+  /\b(?:(?:without|dont|do not) (?:change|changing|add|adding|order|ordering|remove|removing|cancel|cancelling|canceling|touch|touching|modify|modifying) (?:anything|any thing|a thing)|(?:without|dont|do not) (?:change|changing|touch|touching|modify|modifying) (?:my|the) (?:cart|order|basket)|change nothing|no changes|(?:just|only) (?:asking|checking|looking|browsing|curious|wondering))\b/;
+
+/** "How to cancel", "tell me the...": asking about a change, not for one. */
+const ABOUT =
+  /\b(?:how (?:to|do|can|would|should|does|much|long)|(?:want|wanted|wanna|need|would like|id like|trying|looking) to (?:know|see|check|find out|understand|view|read|learn|ask|compare|hear)|let me (?:know|see|check)|tell me|show me|explain|help me (?:understand|find out)|(?:asking|curious|wondering) (?:about|if|whether|how)|(?:way|option|steps?|process) (?:to|for)|whether)\b/;
+
+/** What follows "give me", "get", "i want"... when it is information that is wanted. */
+const INFO_NEXT =
+  /^(?:(?:me|us|up|out|to|the|a|an|your|its|their|his|her|our|my|that|this|some|any|more|full|current|latest|exact|complete|all|of|on|about|for|order|item) )*(?:know|see|check|view|price|prices|pricing|cost|costs|rate|rates|detail|details|info|information|menu|list|status|update|updates|summary|history|option|options|description|ingredients|allergen|allergens|calories|nutrition|rating|ratings|review|reviews|eta|timing|timings|time|total|bill|receipt|invoice|id|number|button|policy|fee|charge|charges|window|process|procedure|feature|recommendation|recommendations|suggestion|suggestions|idea|link)\b/;
+
+/** "My order", "the order": the thing, not the act. "Place an order" is still the act. */
+const NOUN_ORDER =
+  /(?<!\b(?:place|make|put in) )\b(?:my|the|that|this|an|a|last|previous|our|your|current|latest|first|second|same|existing|which|whose|of|for|in|on|mera|meri|apna) $/;
+
+/** A softer "get me" or "i want" in a clause about prices is asking, not adding. */
+const PRICE_TALK =
+  /\b(?:price|prices|pricing|cost|costs|daam|keemat|details|information|info|status|ingredients|calories|nutrition|how much|how long|kitna|kitne)\b/;
+
 function hasCue(clause: string[], change: Change): boolean {
   const text = clause.join(" ");
   return [...text.matchAll(CUES[change])].some((match) => {
+    const cue = match[0];
+    const before = text.slice(0, match.index);
+    const through = before + cue;
+    if (ABOUT.test(through) || INFO_NEXT.test(text.slice(through.length + 1))) return false;
+    if (cue === "order" && NOUN_ORDER.test(before)) return false;
+    const soft = change === "add" && cue !== "add" && cue !== "buy";
+    if (soft && PRICE_TALK.test(text)) return false;
+
     const at = text.slice(0, match.index).split(" ").length - 1;
     const end = at + match[0].split(" ").length;
     return (
@@ -98,6 +127,7 @@ function hasCue(clause: string[], change: Change): boolean {
 
 /** The parts of the message that clearly ask for this change. */
 export function clausesAsking(message: string, change: Change): string[][] {
+  if (READ_ONLY.test(words(message).join(" "))) return [];
   const sentences = message.match(/[^.!?\n]+[.!?\n]*/g) ?? [];
   return sentences
     .filter((sentence) => !sentence.includes("?") || POLITE.test(words(sentence).join(" ")))
@@ -214,4 +244,198 @@ export function saysQuantity(message: string, quantity: number, name: string): b
       return HINDI_NUMBERS.get(word) === quantity && (next === "aur" || has(food, next));
     }),
   );
+}
+
+// Allergies and avoidances the user names for this order (P36).
+
+/** The allergens a word or two stands for: "prawns", "tree nuts". Empty if it names none. */
+function allergensCalled(phrase: string): string[] {
+  const found = normalizeAllergens([phrase]);
+  return found.every(isKnownAllergen) ? found : [];
+}
+
+interface Mention {
+  start: number;
+  end: number;
+  allergens: string[];
+}
+
+function mentionsIn(tokens: string[]): Mention[] {
+  const found: Mention[] = [];
+  for (let i = 0; i < tokens.length; ) {
+    const pair = i + 1 < tokens.length ? allergensCalled(`${tokens[i]} ${tokens[i + 1]}`) : [];
+    const allergens = pair.length > 0 ? pair : allergensCalled(tokens[i]);
+    const end = i + (pair.length > 0 ? 2 : 1);
+    if (allergens.length > 0) found.push({ start: i, end, allergens });
+    i = end;
+  }
+  return found;
+}
+
+const BETWEEN = new Set(["any", "the", "a", "an", "added", "of", "more", "other", "extra"]);
+const ALLERGIC_TO = /(?:allergic|allergy|intolerant|sensitive|allergic reaction) to$/;
+const AVOID_BEFORE =
+  /(?:^| )(?:no|without|avoid|avoiding|exclude|excluding|skip|bina|hold|cant eat|cannot eat|cant have|cannot have|cant take|doesnt eat|dont eat|does not eat|do not eat)$/;
+const ALLERGY_AFTER = /^(?:se )?(?:allergy|allergies|allergic|allergen|intolerance|intolerant)\b/;
+const AVOID_AFTER = /^(?:free|mat|nahi|nahin)\b/;
+const NOT_A_PROBLEM = /^(?:is |are )?(?:no |not an? )?(?:problem|issue|issues)\b/;
+/** "not allergic to...", "doesnt have a...": says there is no allergy. */
+const DENIED =
+  /(?:^| )(?:not|isnt|arent|never|no longer|(?:dont|doesnt|do not|does not) have(?: a| an| any)?|(?:have|has|got|having) no)$/;
+const MEDICAL = /allerg|intoleran/;
+
+/** Words that sit where an allergen would, and are not one. */
+const NOT_A_FOOD = new Set([
+  ...["a", "an", "the", "food", "severe", "bad", "mild", "serious", "strong", "slight", "major"],
+  ...["minor", "big", "terrible", "some", "any", "all", "my", "his", "her", "their", "our", "your"],
+  ...["has", "have", "had", "got", "is", "am", "are", "with", "and", "or", "of", "no", "not"],
+  ...["for", "this", "that", "these", "those", "order", "friend", "i", "we", "he", "she", "they"],
+  ...["im", "hes", "shes", "were", "it", "them", "anything", "something", "everything", "certain"],
+  ...["many", "dust", "pollen", "pet", "cat", "dog", "seasonal", "skin", "latex", "drug", "se"],
+  ...["food", "foods", "stuff", "things", "allergy", "allergies", "allergic", "about", "what"],
+]);
+
+/** Allergens named to be avoided, among those the catalog tracks. */
+function avoidedIn(tokens: string[], mentions: Mention[]): boolean[] {
+  const accepted = mentions.map(({ start, end }) => {
+    let at = start;
+    while (at > 0 && BETWEEN.has(tokens[at - 1])) at -= 1;
+    const before = tokens.slice(0, at).join(" ");
+    const after = tokens.slice(end).join(" ");
+    if (NOT_A_PROBLEM.test(after)) return false;
+    if (ALLERGIC_TO.test(before)) return !DENIED.test(before.replace(ALLERGIC_TO, "").trim());
+    if (ALLERGY_AFTER.test(after)) return !DENIED.test(before);
+    if (AVOID_AFTER.test(after)) return !DENIED.test(before);
+    return AVOID_BEFORE.test(before) && !DENIED.test(before.replace(AVOID_BEFORE, "").trim());
+  });
+
+  // Lists: "no peanuts, soy or dairy" forwards, "dairy, peanut and soy allergy" backwards.
+  const gap = (from: number, to: number) => tokens.slice(from, to);
+  const joins = (words: string[]) =>
+    words.length > 0 && words.every((word) => [",", "and", "or", "nor", "no", "any"].includes(word));
+  for (let i = 1; i < mentions.length; i += 1) {
+    if (accepted[i - 1] && joins(gap(mentions[i - 1].end, mentions[i].start))) accepted[i] = true;
+  }
+  const listed = new Set<number>();
+  for (let i = mentions.length - 2; i >= 0; i -= 1) {
+    const between = gap(mentions[i].end, mentions[i + 1].start);
+    if (!accepted[i + 1] || !joins(between)) continue;
+    const and = between.includes("and") || between.includes("or");
+    if (and || listed.has(i + 1)) {
+      accepted[i] = true;
+      listed.add(i);
+    }
+  }
+  return accepted;
+}
+
+/** Allergies the catalog has no data on, such as sesame. Only clear allergy wording counts. */
+function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
+  const known = new Set(
+    mentions.flatMap(({ start, end }) => Array.from({ length: end - start }, (_, i) => start + i)),
+  );
+  const food = (i: number) =>
+    i >= 0 && i < tokens.length && !known.has(i) && !NOT_A_FOOD.has(tokens[i]) && tokens[i] !== ",";
+  const found: string[] = [];
+  tokens.forEach((token, i) => {
+    const before = tokens.slice(0, i).join(" ");
+    if (token === "to" && ALLERGIC_TO.test(`${before} to`)) {
+      if (DENIED.test(`${before} to`.replace(ALLERGIC_TO, "").trim())) return;
+      // Walks a list: "prawns and sesame", "sesame, mustard and celery".
+      let at = i + 1;
+      let joiner: string | undefined;
+      for (;;) {
+        while (["the", "a", "an", "any", "all"].includes(tokens[at])) at += 1;
+        // A later unknown word counts only where the list clearly goes on or ends.
+        const listed =
+          joiner === undefined ||
+          (joiner === ","
+            ? [",", "and", "or"].includes(tokens[at + 1])
+            : [undefined, ","].includes(tokens[at + 1]));
+        if (food(at) && listed) found.push(tokens[at]);
+        else if (!known.has(at)) return;
+        at += 1;
+        while (known.has(at)) at += 1;
+        joiner = tokens[at];
+        if (joiner !== "and" && joiner !== "or" && joiner !== ",") return;
+        at += 1;
+      }
+    } else if (/^(?:allergy|allergies|intolerance)$/.test(token) && food(i - 1)) {
+      if (!DENIED.test(tokens.slice(0, i - 1).join(" "))) found.push(tokens[i - 1]);
+    }
+  });
+  return found;
+}
+
+const LIFT_VERB = /(?:^| )(?:remove|clear|forget|drop|lift|ignore|reset|cancel|delete)(?: the| my| that| this| those| all)?$/;
+const LIFT_NOUN = /^(?:allergy|allergies|allergen|restriction|restrictions)\b/;
+const FINE_NOW = /^(?:is|are) (?:ok|okay|fine|allowed)(?: now| again| after all)\b/;
+const LIFT_ALL =
+  /\b(?:(?:remove|clear|forget|drop|lift|ignore|reset|cancel|delete) (?:(?:the|my|that|this|those|these|all|any) ){0,2}(?:(?:temporary|order|allergy|allergen) )?(?:restriction|restrictions|allergies)|(?:remove|clear|forget|drop|lift|ignore|reset|delete) (?:the |my |that )?allergy|no (?:more )?(?:allergies|restrictions)|(?:allergy|restriction) hata (?:do|de))\b/;
+
+export interface Allergies {
+  add: string[];
+  lift: string[] | "all";
+}
+
+/**
+ * What the message says to avoid, or to stop avoiding, for this order. Adding is the safe side,
+ * so it is read generously. Lifting needs clear words, and a question never does it.
+ */
+export function readAllergies(message: string): Allergies | null {
+  const add = new Set<string>();
+  const lift = new Set<string>();
+  let liftAll = false;
+
+  for (const sentence of lower(message).match(/[^.!?\n]+[.!?\n]*/g) ?? []) {
+    const tokens: string[] = sentence.match(/[\p{L}\p{M}\p{N}]+|,/gu) ?? [];
+    const asked = sentence.includes("?") && !POLITE.test(words(sentence).join(" "));
+    const medical = MEDICAL.test(sentence);
+    const mentions = mentionsIn(tokens);
+    const lifting = new Set<number>();
+
+    const said = words(sentence).join(" ");
+    const liftsAll = said.match(LIFT_ALL);
+    const negated = (end: number) =>
+      tokens.slice(Math.max(0, end - 6), end).some((word) => NEGATORS.has(word) && word !== "no");
+
+    if (!asked) {
+      if (liftsAll && !clausesOf(sentence).some((clause) => clause.includes("dont"))) {
+        liftAll = true;
+      }
+      mentions.forEach(({ start, end, allergens }, i) => {
+        const before = tokens.slice(0, start).join(" ");
+        const after = tokens.slice(end).join(" ");
+        const dropped = LIFT_VERB.test(before) && LIFT_NOUN.test(after) && !negated(start);
+        if (dropped || FINE_NOW.test(after)) {
+          lifting.add(i);
+          for (const allergen of allergens) lift.add(allergen);
+        }
+      });
+      // "Remove the sesame restriction": a word the catalog doesn't know.
+      const other = said.match(
+        /\b(?:remove|clear|forget|drop|lift) (?:the |my |that )?(\p{L}+) (?:allergy|restriction)\b/u,
+      )?.[1];
+      if (other && !NOT_A_FOOD.has(other) && !negated(said.split(" ").indexOf(other))) {
+        if (allergensCalled(other).length === 0) lift.add(other);
+      }
+    }
+
+    // A question or a browse ("show me gluten free options") restricts nothing by itself.
+    const avoided = avoidedIn(tokens, mentions);
+    mentions.forEach(({ start, allergens }, i) => {
+      if (!avoided[i] || lifting.has(i)) return;
+      const clauseStart = tokens.lastIndexOf(",", start) + 1;
+      const question = asked || isQuestion(tokens.slice(clauseStart).filter((t) => t !== ","));
+      if (question && !medical) return;
+      for (const allergen of allergens) add.add(allergen);
+    });
+    if (medical && !liftsAll && lifting.size === 0 && !/\b(?:remove|clear|forget|drop|lift)\b/.test(said)) {
+      for (const word of otherAllergies(tokens, mentions)) add.add(word);
+    }
+  }
+
+  const lifted = [...lift].filter((word) => !add.has(word));
+  if (add.size === 0 && lifted.length === 0 && !liftAll) return null;
+  return { add: [...add], lift: liftAll ? "all" : lifted };
 }

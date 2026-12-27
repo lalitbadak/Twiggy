@@ -2,7 +2,7 @@
 // did. If they did, it runs. If not, it is held until their next "yes". place_order is never
 // offered to the model at all: only the server calls it, after that yes.
 import { eq } from "drizzle-orm";
-import { getCart, lockCart, type CartView } from "../commerce/cart";
+import { getCart, lockCart, setOrderAllergens, type CartView } from "../commerce/cart";
 import { listOrders, type OrderView, type PreviewData } from "../commerce/orders";
 import type { CommerceContext } from "../commerce/types";
 import { dishes } from "../db/schema";
@@ -70,7 +70,8 @@ async function runCapped(
 
 /**
  * Runs the calls in one transaction. It commits only if asked to and every one succeeds.
- * `ready` runs first, inside it, and can stop the lot.
+ * `ready` runs first, inside it, and can stop the lot. `keep` holds the allergies the user named
+ * with this request: a cart cleared on the way must not drop them.
  */
 async function inTransaction(
   ctx: CommerceContext,
@@ -79,6 +80,7 @@ async function inTransaction(
   budget: number | null,
   commit: boolean,
   ready?: (tx: CommerceContext["db"]) => Promise<boolean>,
+  keep: string[] = [],
 ) {
   const results: { call: Call; outcome: ToolOutcome }[] = [];
   try {
@@ -88,6 +90,9 @@ async function inTransaction(
         const outcome = await runCapped({ ...ctx, db: tx }, call, requestId, budget);
         results.push({ call, outcome });
         if (!outcome.ok) throw new Rollback();
+        if (call.tool === "clear_cart" && keep.length > 0) {
+          await setOrderAllergens({ ...ctx, db: tx }, { add: keep, lift: [] });
+        }
       }
       if (!commit) throw new Rollback();
     });
@@ -107,12 +112,14 @@ export async function applyCalls(
   requestId: string,
   budget: number | null,
   version?: number,
+  keep?: string[],
 ) {
   let moved = false;
-  const results = await inTransaction(ctx, calls, requestId, budget, true, async (tx) => {
+  const unmoved = async (tx: CommerceContext["db"]) => {
     moved = version !== undefined && (await lockCart(tx, ctx.user.id)).version !== version;
     return !moved;
-  });
+  };
+  const results = await inTransaction(ctx, calls, requestId, budget, true, unmoved, keep);
   return moved ? null : results;
 }
 
@@ -120,7 +127,12 @@ export async function applyCalls(
 export const onlyCancels = (calls: Call[]) => calls.every((c) => c.tool === "cancel_order");
 
 /** The words for a held call, from the cart or order as it would then be. */
-function offerFor(call: Call, after: object, before: CartView["items"]): string {
+function offerFor(
+  call: Call,
+  after: object,
+  before: CartView["items"],
+  ending: string[],
+): string {
   const { dish_id, quantity = 1, accept_unchecked_allergens } = call.input;
   const cart = after as CartView;
   const line = cart.items?.find((item) => item.dish_id === dish_id);
@@ -139,8 +151,11 @@ function offerFor(call: Call, after: object, before: CartView["items"]): string 
       return quantity === 0 ? `remove ${name}` : `change ${name} to ${quantity}${warning}`;
     case "remove_from_cart":
       return `remove ${name}`;
-    case "clear_cart":
-      return `empty the cart (${before.length} ${before.length === 1 ? "item" : "items"})`;
+    case "clear_cart": {
+      const count = `${before.length} ${before.length === 1 ? "item" : "items"}`;
+      const ends = ending.length > 0 ? ` and stop avoiding ${ending.join(", ")} for this order` : "";
+      return `empty the cart (${count})${ends}`;
+    }
     default: {
       const order = after as OrderView;
       return `cancel the ₹${order.total} order from ${order.restaurant.name}`;
@@ -246,8 +261,16 @@ export function createTurn(options: {
   cleared?: boolean;
   /** The offer the last reply left, which this message did not accept. */
   previous?: Pending | null;
+  /** Allergens named for this order (P36). */
+  avoid?: string[];
+  /** Those this message named. */
+  keep?: string[];
+  /** Those that clearing the cart would stop avoiding. */
+  ending?: string[];
 }) {
   const { ctx, requestId, message, shown, budget, cleared = false, previous } = options;
+  const { avoid = [], keep = [], ending = [] } = options;
+  let emptied = false;
   const held: (Call & { offer: string })[] = [];
   const seen = new Map<string, ShownDish>();
   const overBudget = new Set<string>();
@@ -341,7 +364,8 @@ export function createTurn(options: {
 
   /** Tries the change and undoes it, so only a change that would go through is offered. */
   async function rehearse(call: Call): Promise<ToolOutcome> {
-    const results = await inTransaction(ctx, [...held, call], requestId, budget, false);
+    const calls = [...held, call];
+    const results = await inTransaction(ctx, calls, requestId, budget, false, undefined, keep);
     return results.at(-1)!.outcome;
   }
 
@@ -361,7 +385,7 @@ export function createTurn(options: {
       outcome = await rehearse(offered);
     }
     if (!outcome.ok) return refused(outcome.failure);
-    const offer = offerFor(offered, outcome.data, before);
+    const offer = offerFor(offered, outcome.data, before, ending);
     if (held.length === 0) heldVersion = cart?.version;
     if (!held.some((other) => other.offer === offer)) held.push({ ...offered, offer });
     return {
@@ -370,7 +394,13 @@ export function createTurn(options: {
     };
   }
 
-  async function handle(tool: Tool, input: Input): Promise<object> {
+  async function handle(tool: Tool, asked: Input): Promise<object> {
+    let input = asked;
+    // Whether or not the model passed them, this order's allergens are left out of what it sees.
+    if (avoid.length > 0 && ["search_restaurants", "get_menu"].includes(tool.name)) {
+      const passed = (asked.exclude_allergens as string[] | undefined) ?? [];
+      input = { ...asked, exclude_allergens: [...new Set([...avoid, ...passed])].slice(0, 20) };
+    }
     if (tool.name === "preview_order" && held.length > 0) {
       return { error: "The user has to confirm the change first.", code: "CONFIRM_FIRST" };
     }
@@ -388,7 +418,7 @@ export function createTurn(options: {
     let outcome: ToolOutcome;
     if (changing) {
       const call = { tool: tool.name, input };
-      [{ outcome }] = await inTransaction(ctx, [call], requestId, budget, true);
+      [{ outcome }] = await inTransaction(ctx, [call], requestId, budget, true, undefined, keep);
     } else if (tool.name === "preview_order" && budget !== null) {
       // The stated budget is passed whether or not the model did, and never a looser one.
       const cap = Math.min((input.budget as number | undefined) ?? budget, budget);
@@ -409,6 +439,7 @@ export function createTurn(options: {
     }
     for (const dish of dishesIn(outcome.data)) seen.set(dish.dish_id, dish);
     if (adding) added.add(input.dish_id);
+    if (tool.name === "clear_cart") emptied = true;
     if (changing && tool.name !== "cancel_order" && preview) {
       preview = null;
       lapsed = true;
@@ -448,7 +479,12 @@ export function createTurn(options: {
       if (held.length > 0) {
         const calls = held.map(({ tool, input }) => ({ tool, input }));
         return {
-          pending: { kind: "calls", calls, cart_version: heldVersion },
+          pending: {
+            kind: "calls",
+            calls,
+            cart_version: heldVersion,
+            ...(keep.length > 0 && { keep }),
+          },
           shown: named,
         };
       }
@@ -472,11 +508,17 @@ export function createTurn(options: {
         : null;
     },
 
-    /** What the budget stopped, unless the model already said so, and how to lift it. */
+    /** What the app has to say itself: an allergy rule that ended, or what the budget stopped. */
     notice(said = ""): string | null {
-      if (overBudget.size === 0) return null;
-      const how = 'To change it, say "budget" with the new amount, or "no budget".';
-      return explainsBudget(said) ? how : `${[...overBudget].join(" ")} ${how}`;
+      const notes: string[] = [];
+      if (emptied && ending.length > 0) {
+        notes.push(`With the cart emptied, I've stopped avoiding ${ending.join(", ")}.`);
+      }
+      if (overBudget.size > 0) {
+        const how = 'To change it, say "budget" with the new amount, or "no budget".';
+        notes.push(explainsBudget(said) ? how : `${[...overBudget].join(" ")} ${how}`);
+      }
+      return notes.join(" ") || null;
     },
   };
 }

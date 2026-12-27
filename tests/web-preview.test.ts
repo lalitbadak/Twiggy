@@ -1,0 +1,93 @@
+// When the web app may still offer the Confirm button (DEF-12, DEF-19), on real engine data.
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { addItem, getCart, setOrderAllergens } from "@/lib/commerce/cart";
+import { previewOrder } from "@/lib/commerce/orders";
+import type { CommerceContext } from "@/lib/commerce/types";
+import type { Db } from "@/lib/db";
+import { restaurants, users } from "@/lib/db/schema";
+import { previewState } from "@/lib/web/format";
+import {
+  contextFor,
+  createCatalogDb,
+  createUser,
+  MINUTE,
+  NOW,
+  TIMEOUT,
+  unwrap,
+} from "./helpers/commerce";
+
+let db: Db;
+let close: () => Promise<void>;
+
+beforeAll(async () => {
+  ({ db, close } = await createCatalogDb());
+}, TIMEOUT);
+
+afterAll(async () => {
+  await close?.();
+});
+
+const DOSA = "D0001";
+
+async function previewed() {
+  const ctx = contextFor(db, await createUser(db));
+  unwrap(await addItem(ctx, { dish_id: DOSA }));
+  const preview = unwrap(await previewOrder(ctx));
+  return { ctx, preview };
+}
+
+const stateOf = async (
+  { ctx, preview }: Awaited<ReturnType<typeof previewed>>,
+  after = 0,
+) => previewState(preview, unwrap(await getCart(ctx)), NOW.getTime() + after);
+
+const setProfile = (ctx: CommerceContext, values: Partial<typeof users.$inferInsert>) =>
+  db.update(users).set(values).where(eq(users.id, ctx.user.id));
+
+describe("previewState", () => {
+  it("is current while nothing has changed", async () => {
+    expect(await stateOf(await previewed(), 10 * MINUTE - 1)).toBe("current");
+  });
+
+  it("expires after 10 minutes", async () => {
+    expect(await stateOf(await previewed(), 10 * MINUTE)).toBe("expired");
+  });
+
+  it("is void once the cart version moves, even if the cart looks the same", async () => {
+    const made = await previewed();
+    unwrap(await setOrderAllergens(made.ctx, { add: ["peanut"], lift: [] }));
+    expect(await stateOf(made)).toBe("changed");
+  });
+
+  it("waits for a cart at least as new as the preview", async () => {
+    const { ctx, preview } = await previewed();
+    const cart = unwrap(await getCart(ctx));
+    const older = { ...cart, version: preview.cart_version - 1 };
+    expect(previewState(preview, older, NOW.getTime())).toBe("loading");
+  });
+
+  it("is unavailable when the restaurant closes", async () => {
+    const made = await previewed();
+    const setOpen = (isOpen: boolean) =>
+      db.update(restaurants).set({ isOpen }).where(eq(restaurants.id, "R001"));
+    await setOpen(false);
+    try {
+      expect(await stateOf(made)).toBe("unavailable");
+    } finally {
+      await setOpen(true);
+    }
+  });
+
+  it("is unavailable when the user has moved city", async () => {
+    const made = await previewed();
+    await setProfile(made.ctx, { city: "Mumbai" });
+    expect(await stateOf(made)).toBe("unavailable");
+  });
+
+  it("is void when a profile change blocks a dish", async () => {
+    const made = await previewed();
+    await setProfile(made.ctx, { diet: "jain" });
+    expect(await stateOf(made)).toBe("changed");
+  });
+});

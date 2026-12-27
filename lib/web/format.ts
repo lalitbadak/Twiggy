@@ -34,15 +34,27 @@ export function safetyText(profile: StripProfile | null): string {
   return [DIET_LABELS[diet], avoiding, city, PROMISE].join(" · ");
 }
 
-/** Whether a preview still describes the cart. The server checks again when it is placed. */
-export function previewMatches(preview: PreviewData, cart: CartView): boolean {
-  return (
+export type PreviewState = "current" | "loading" | "expired" | "changed" | "unavailable";
+
+/**
+ * Whether a preview can still be confirmed, so the button is only offered when it can. The
+ * server checks all of it again when the order is placed.
+ */
+export function previewState(preview: PreviewData, cart: CartView, now: number): PreviewState {
+  if (Date.parse(preview.expires_at) <= now) return "expired";
+  // The cart on screen is older than the preview until the next fetch.
+  if (cart.version < preview.cart_version) return "loading";
+  if (cart.version > preview.cart_version) return "changed";
+  if (cart.restaurant && !cart.restaurant.orderable) return "unavailable";
+  const same =
+    cart.restaurant?.restaurant_id === preview.restaurant.restaurant_id &&
     cart.total === preview.total &&
     cart.items.length === preview.items.length &&
     preview.items.every((item) =>
       cart.items.some(
         (line) => line.dish_id === item.dish_id && line.quantity === item.quantity,
       ),
-    )
-  );
+    );
+  // A profile change can block a dish without changing the cart.
+  return same && cart.items.every((line) => line.blocked.length === 0) ? "current" : "changed";
 }

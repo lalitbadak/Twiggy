@@ -32,6 +32,8 @@ const pending = z.discriminatedUnion("kind", [
     calls: z.array(call).min(1),
     /** The cart the calls were offered on, to catch a change made while the reply streamed. */
     cart_version: z.number().optional(),
+    /** Allergens named with the request, so a cart cleared by these calls can't drop them. */
+    keep: z.array(z.string()).optional(),
     stale,
   }),
 ]);

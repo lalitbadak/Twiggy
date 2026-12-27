@@ -4,6 +4,7 @@ import {
   clausesAsking,
   isCleanYes,
   namesDish,
+  readAllergies,
   saysName,
   saysQuantity,
   words,
@@ -88,6 +89,100 @@ describe("clausesAsking", () => {
     ["clear the cart?", "clear"],
   ])("does not read %j as asking to %s", (message, change) => {
     expect(asks(message, change)).toBe(false);
+  });
+});
+
+describe("questions and look-ups never ask for a change (DEF-09)", () => {
+  const changes: Change[] = ["add", "update", "remove", "clear", "cancel"];
+
+  it.each([
+    "Give me the price of Masala Dosa",
+    "give me the price of masala dosa?",
+    "Can I get the price of Masala Dosa?",
+    "I want to know the price of Masala Dosa",
+    "I want the details of the Masala Dosa",
+    "get me the menu with the masala dosa",
+    "I would like to see the rating of Masala Dosa",
+    "send me information on the masala dosa",
+    "I want Masala Dosa price details",
+    "masala dosa ka price chahiye",
+    "I want to know how to cancel my order",
+    "Can you tell me how to cancel my order?",
+    "I need to know the steps to cancel my order",
+    "the cancel order button is not working",
+    "I want to check my order status",
+    "where is my order of masala dosa",
+    "my order of masala dosa is late",
+    "show my cart without changing anything",
+    "just asking, cancel my order",
+    "I want to see how to remove the dosa",
+    "tell me how to clear the cart",
+  ])("reads nothing to change in %j", (message) => {
+    for (const change of changes) expect(clausesAsking(message, change)).toEqual([]);
+  });
+
+  it.each<[string, Change]>([
+    ["give me a masala dosa", "add"],
+    ["get me two masala dosas", "add"],
+    ["I would like to order the masala dosa", "add"],
+    ["I want to place an order for masala dosa", "add"],
+    ["add the masala dosa and tell me the total", "add"],
+    ["I want to cancel my order", "cancel"],
+    ["cancel my order, it costs too much", "cancel"],
+    ["remove the dosa, the price is too high", "remove"],
+  ])("still reads %j as asking to %s", (message, change) => {
+    expect(clausesAsking(message, change).length).toBeGreaterThan(0);
+  });
+});
+
+describe("readAllergies (P36)", () => {
+  it.each<[string, string[]]>([
+    ["my friend has a dairy allergy", ["dairy"]],
+    ["no peanuts for this order", ["peanut"]],
+    ["she is allergic to prawns and sesame", ["shellfish", "sesame"]],
+    ["keep it nut free", ["peanut", "tree_nut"]],
+    ["peanut se allergy hai", ["peanut"]],
+    ["no peanuts, soy or dairy please", ["peanut", "soy", "dairy"]],
+    ["dairy, peanut and soy allergy", ["soy", "peanut", "dairy"]],
+    ["he is lactose intolerant", ["dairy"]],
+    ["someone here has a kiwi allergy", ["kiwi"]],
+    ["is this safe for a peanut allergy?", ["peanut"]],
+    ["show me desserts, no peanuts please", ["peanut"]],
+  ])("reads %j", (message, words) => {
+    expect(readAllergies(message)?.add.sort()).toEqual(words.sort());
+  });
+
+  it.each([
+    "add the masala dosa",
+    "no, milk please",
+    "is the dosa dairy free?",
+    "show me gluten free options",
+    "I'm not allergic to dairy",
+    "she doesn't have a peanut allergy",
+    "he has no peanut allergy",
+    "dairy is no problem",
+    "no budget",
+    "no onions, add the dosa",
+  ])("finds nothing to avoid in %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+
+  it.each<[string, string[] | "all"]>([
+    ["remove the dairy restriction", ["dairy"]],
+    ["forget the peanut allergy", ["peanut"]],
+    ["dairy is fine now", ["dairy"]],
+    ["clear the allergy restrictions", "all"],
+    ["no more restrictions", "all"],
+  ])("reads %j as lifting", (message, lift) => {
+    expect(readAllergies(message)).toEqual({ add: [], lift });
+  });
+
+  it.each([
+    "don't remove the dairy restriction",
+    "should I remove the dairy restriction?",
+    "can dairy be fine now?",
+  ])("lifts nothing on %j", (message) => {
+    expect(readAllergies(message)?.lift ?? []).toEqual([]);
   });
 });
 

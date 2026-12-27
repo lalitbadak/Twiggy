@@ -52,3 +52,15 @@ export function useLive<T>(path: string, { poll = true }: { poll?: boolean } = {
 }
 
 export type Live<T> = ReturnType<typeof useLive<T>>;
+
+/** The time now, moved on again when `until` passes, so what expires then can be hidden. */
+export function useClock(until: string | undefined): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const wait = Math.max(0, Date.parse(until) - Date.now());
+    const timer = setTimeout(() => setNow(Date.now()), wait);
+    return () => clearTimeout(timer);
+  }, [until]);
+  return now;
+}

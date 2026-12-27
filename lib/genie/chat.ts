@@ -12,11 +12,12 @@ import {
   type UIMessageStreamWriter,
 } from "ai";
 import { describeError } from "../api/respond";
+import { setOrderAllergens } from "../commerce/cart";
 import { LARGE_ORDER_RUPEES } from "../commerce/orders";
 import type { ProfileData } from "../commerce/profile";
 import type { CommerceContext } from "../commerce/types";
 import { applyCalls, createTurn, doneText, MODEL_TOOLS, onlyCancels } from "./guard";
-import { isCleanYes } from "./intent";
+import { isCleanYes, readAllergies } from "./intent";
 import { cartLine, liveNote, readLive, type Live } from "./live";
 import { instructions } from "./prompt";
 import { saveMemory, takeMemory, type Pending, type ShownDish, type Taken } from "./state";
@@ -127,7 +128,8 @@ async function acceptOffer(
   // offered on, which may have changed while that reply was still streaming.
   const version =
     offer.kind === "calls" && !onlyCancels(offer.calls) ? offer.cart_version : undefined;
-  const results = await applyCalls(ctx, calls, requestId, budget, version);
+  const keep = offer.kind === "calls" ? offer.keep : undefined;
+  const results = await applyCalls(ctx, calls, requestId, budget, version, keep);
   if (!results) return say(writer, movedReply(live));
   const failed = results.find((result) => !result.outcome.ok);
   // Show only what stands: after a failure the earlier calls were rolled back.
@@ -155,13 +157,53 @@ async function acceptOffer(
 
 type Output = { held?: boolean; code?: string } | null;
 
+const listed = (words: string[]) => words.map((word) => word.replace("_", " ")).join(", ");
+
+interface Heard {
+  /** Allergens this message named. */
+  named: string[];
+  /** What it changed about what may be ordered. */
+  added: string[];
+  lifted: string[];
+}
+
+/** Records what the message said to avoid for this order, before anything reads the cart. */
+async function hear({ ctx, message }: ReplyOptions): Promise<Heard> {
+  const said = readAllergies(message);
+  if (!said) return { named: [], added: [], lifted: [] };
+  const changed = await setOrderAllergens(ctx, said);
+  if (!changed.ok) throw new Error(changed.message);
+  return { named: said.add, ...changed.data };
+}
+
+/** The change in the app's own words, so it doesn't depend on the model mentioning it. */
+function allergyNote({ added, lifted }: Heard, live: Live | null): string | null {
+  const notes: string[] = [];
+  if (added.length > 0) {
+    notes.push(
+      `For this order I'm also avoiding ${listed(added)}. Your saved profile is unchanged.`,
+    );
+    const clashes = live?.cart.items.filter((item) =>
+      item.blocked.some((block) => block.code === "ALLERGEN_CONFLICT"),
+    );
+    if (clashes?.length) {
+      const names = clashes.map((item) => item.name).join(", ");
+      notes.push(`${names} in your cart can't be ordered with that.`);
+    }
+  }
+  if (lifted.length > 0) notes.push(`I've stopped avoiding ${listed(lifted)} for this order.`);
+  return notes.join(" ") || null;
+}
+
 async function converse(
   writer: UIMessageStreamWriter,
   options: ReplyOptions,
   { shown, budget, cleared, pending }: Taken,
   live: Live | null,
+  heard: Heard,
 ) {
   const { ctx, model, requestId, message, profile, signal } = options;
+  const avoid = live?.cart.order_allergens ?? [];
   const turn = createTurn({
     ctx,
     requestId,
@@ -170,6 +212,11 @@ async function converse(
     budget,
     cleared,
     previous: pending,
+    avoid,
+    keep: heard.named,
+    ending: avoid.filter(
+      (word) => !heard.named.includes(word) && !profile.allergens.includes(word),
+    ),
   });
   const tools: ToolSet = Object.fromEntries(
     MODEL_TOOLS.map((definition) => [
@@ -241,7 +288,9 @@ async function converse(
   }
   // Saved before the question is shown, so a quick "yes" finds it.
   await saveMemory(ctx.db, ctx.user.id, requestId, turn.memory(reply));
-  const closing = [turn.notice(explanation), turn.question()].filter(Boolean).join(" ");
+  const closing = [allergyNote(heard, live), turn.notice(explanation), turn.question()]
+    .filter(Boolean)
+    .join(" ");
   if (closing) say(writer, closing);
 }
 
@@ -250,6 +299,7 @@ export function genieReply(options: ReplyOptions) {
   return createUIMessageStream({
     execute: async ({ writer }) => {
       writer.write({ type: "start" });
+      const heard = await hear(options);
       // The app's state is read on every turn: the user may have used its buttons since.
       const [memory, live] = await Promise.all([
         takeMemory(ctx.db, ctx.user.id, chatId, requestId, message),
@@ -261,7 +311,7 @@ export function genieReply(options: ReplyOptions) {
         if (refusal) say(writer, refusal);
         else await acceptOffer(writer, options, offer, memory.budget, live);
       } else {
-        await converse(writer, options, memory, live);
+        await converse(writer, options, memory, live, heard);
       }
       writer.write({ type: "finish", finishReason: "stop" });
     },

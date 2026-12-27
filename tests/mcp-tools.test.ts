@@ -10,7 +10,7 @@ import {
   showCart,
   updateCartItem,
 } from "@/lib/api/commerce";
-import type { CartView } from "@/lib/commerce/cart";
+import { setOrderAllergens, type CartView } from "@/lib/commerce/cart";
 import type { OrderView, PreviewData } from "@/lib/commerce/orders";
 import type { MenuData, SearchData } from "@/lib/commerce/search";
 import type { Db } from "@/lib/db";
@@ -22,6 +22,7 @@ import {
   openInBengaluru,
   restaurantData,
   TIMEOUT,
+  unwrap,
 } from "./helpers/commerce";
 import { call, connect, data, HANDSHAKES, mcpUser, refusal } from "./helpers/mcp";
 
@@ -434,5 +435,26 @@ describe("the same safety rules as the REST API", () => {
     const viaRest = await steps(overRest(app.token));
     expect(viaMcp).toMatchObject({ code, error: expect.any(String) });
     expect(viaMcp).toEqual(viaRest);
+  });
+});
+
+describe("what the tool list promises", () => {
+  it("states a maximum of 50 of a dish (DEF-21)", async () => {
+    const { client } = await signedIn({});
+    const { tools } = await client.listTools();
+    for (const name of ["add_to_cart", "update_cart_item"]) {
+      const tool = tools.find((each) => each.name === name)!;
+      expect(tool.inputSchema.properties?.quantity).toMatchObject({ maximum: 50 });
+    }
+  });
+
+  it("shows and enforces what is avoided for one order (P36)", async () => {
+    const { user, client } = await signedIn({ allergens: [] });
+    await client.listTools();
+    unwrap(await setOrderAllergens({ db, user }, { add: ["peanut"], lift: [] }));
+    const cart = await data<CartView>(client, "view_cart");
+    expect(cart.order_allergens).toEqual(["peanut"]);
+    const reply = await call(client, "add_to_cart", { dish_id: PEANUT });
+    expect(JSON.parse(reply.text)).toMatchObject({ code: "ALLERGEN_CONFLICT" });
   });
 });

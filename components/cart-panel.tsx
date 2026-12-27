@@ -7,9 +7,9 @@ import { useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
 import type { OrderView, PreviewData } from "@/lib/commerce/orders";
 import { api, messageOf } from "@/lib/web/api";
-import { allergenLabel, previewMatches, rupees } from "@/lib/web/format";
+import { allergenLabel, previewState, rupees } from "@/lib/web/format";
 import { deliberate } from "@/lib/web/press";
-import type { Live } from "@/lib/web/use-live";
+import { useClock, type Live } from "@/lib/web/use-live";
 
 interface Props {
   cart: Live<CartView>;
@@ -34,12 +34,12 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
     .sort((a, b) => a.expires_at.localeCompare(b.expires_at))
     .at(-1);
   const preview = latest?.confirmation_id === spent ? undefined : latest;
-  // A profile change can block a dish without changing the cart, so that hides it too.
-  const current =
-    preview &&
-    view &&
-    previewMatches(preview, view) &&
-    view.items.every((item) => item.blocked.length === 0);
+
+  // The clock only has to move when a preview runs out.
+  const clock = useClock(preview?.expires_at);
+  const state = preview && view ? previewState(preview, view, clock) : undefined;
+  const current = state === "current";
+  const unavailable = view?.items.length ? (view.restaurant?.unavailable ?? []) : [];
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -95,6 +95,16 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
 
       {!view && !cart.error && <p className="mt-3 text-sm text-muted">Loading your cart…</p>}
       {view?.items.length === 0 && <p className="mt-3 text-sm text-muted">Nothing here yet.</p>}
+      {view?.order_allergens && (
+        <p className="mt-2 text-xs text-coral" data-testid="order-allergens">
+          For this order only, also avoiding {view.order_allergens.map(allergenLabel).join(", ")}.
+        </p>
+      )}
+      {unavailable.map((block) => (
+        <p key={block.code} className="mt-2 text-xs text-coral">
+          {block.reason}
+        </p>
+      ))}
 
       <ul className="mt-3 divide-y divide-line">
         {view?.items.map((line) => (
@@ -201,12 +211,17 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
 
       {view && view.items.length > 0 && !current && (
         <>
-          {preview && (
+          {(state === "changed" || state === "expired") && (
             <p className="mt-3 text-xs text-coral">
-              Your cart or profile changed. Preview it again.
+              {state === "expired" ? "That preview expired." : "Your cart or profile changed."}{" "}
+              Preview it again.
             </p>
           )}
-          <button className="btn-primary mt-3 w-full" disabled={busy} onClick={makePreview}>
+          <button
+            className="btn-primary mt-3 w-full"
+            disabled={busy || unavailable.length > 0}
+            onClick={makePreview}
+          >
             Preview order
           </button>
           <button

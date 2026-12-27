@@ -106,6 +106,9 @@ export const cartOutput = z.strictObject({
   eta_minutes: z.int().nullable(),
   version: z.int(),
   unchecked_allergens: words,
+  order_allergens: words
+    .optional()
+    .describe("Allergens named for this order only, on top of the profile's."),
 }) satisfies z.ZodType<CartView>;
 
 const orderRestaurant = z.strictObject({ restaurant_id: z.string(), name: z.string() });
@@ -114,6 +117,7 @@ const lines = z.array(z.strictObject(lineFields));
 export const previewOutput = z.strictObject({
   confirmation_id: z.string().describe("Pass to place_order once the user says yes."),
   expires_at: z.string(),
+  cart_version: z.int().describe("Any later change to the cart voids this preview."),
   restaurant: orderRestaurant,
   items: lines,
   total: z.int(),

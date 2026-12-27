@@ -250,14 +250,14 @@ test("Genie's replies stream in, and its preview is confirmed by a click", async
   await expect(button("Preview order", cart())).toBeVisible({ timeout: 15_000 });
   await expect(preview).toBeHidden();
 
-  // A preview spent somewhere else is refused once, then a new one can be made.
+  // A preview spent somewhere else is withdrawn, then a new one can be made.
   await say("preview it");
   await expect(preview).toBeVisible();
   const data = { confirmation_id: confirmationId };
   expect((await page.request.post("/api/orders", { data })).ok()).toBe(true);
   await addDosa();
-  await button("Confirm order · ₹343", preview).click();
-  await expect(cart().getByRole("alert")).toContainText("already been used");
+  await expect(preview).toBeHidden();
+  await expect(cart()).toContainText("Your cart or profile changed. Preview it again.");
   await expect(button("Preview order", cart())).toBeVisible();
 
   // And the panel's own preview button leads to an order.

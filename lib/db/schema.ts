@@ -79,6 +79,8 @@ export const genieState = pgTable("genie_state", {
   pending: jsonb("pending"), // the offer a "yes" would accept, or null
   shown: jsonb("shown").notNull().default(sql`'[]'::jsonb`), // dishes named in the last reply
   budgets: jsonb("budgets").notNull().default(sql`'[]'::jsonb`), // stated, by chat (P35)
+  // Named for the current order only (P36). Not the profile's allergens.
+  orderAllergens: text("order_allergens").array().notNull().default(sql`'{}'::text[]`),
   updatedAt: at("updated_at").notNull().defaultNow(),
 });
 

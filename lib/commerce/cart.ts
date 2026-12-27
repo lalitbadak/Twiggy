@@ -1,6 +1,7 @@
 import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db";
-import { cartItems, carts, dishes } from "../db/schema";
+import { cartItems, carts, dishes, genieState } from "../db/schema";
+import { normalizeAllergens } from "./allergens";
 import {
   deliveryPoint,
   resolveSettings,
@@ -27,6 +28,7 @@ import { restaurantView, type RestaurantView } from "./search";
 import {
   addItemInput,
   atomically,
+  MAX_QUANTITY,
   ok,
   parseInput,
   refuse,
@@ -39,8 +41,6 @@ import {
   type Result,
   type SetQuantityInput,
 } from "./types";
-
-export const MAX_QUANTITY = 50;
 
 export interface CartLine {
   dish_id: string;
@@ -60,6 +60,8 @@ export interface CartView {
   eta_minutes: number | null;
   version: number;
   unchecked_allergens: string[];
+  /** Named for this order only, on top of the profile's. Absent when there are none (P36). */
+  order_allergens?: string[];
 }
 
 /** Makes sure the cart row exists and holds it until the transaction ends. */
@@ -69,8 +71,23 @@ export async function lockCart(tx: Db, userId: string) {
   return cart;
 }
 
+/** The allergens to avoid for the current order only (P36). */
+export async function orderAllergens(db: Db, userId: string): Promise<string[]> {
+  const [row] = await db
+    .select({ words: genieState.orderAllergens })
+    .from(genieState)
+    .where(eq(genieState.userId, userId));
+  return row?.words ?? [];
+}
+
 export async function loadCart(db: Db, userId: string) {
-  const [cart] = await db.select().from(carts).where(eq(carts.userId, userId));
+  // Joined, so reading the cart still costs no extra round trip.
+  const [row] = await db
+    .select({ cart: carts, words: genieState.orderAllergens })
+    .from(carts)
+    .leftJoin(genieState, eq(genieState.userId, carts.userId))
+    .where(eq(carts.userId, userId));
+  const cart = row?.cart;
   const lines = await db
     .select({ dish: dishes, quantity: cartItems.quantity })
     .from(cartItems)
@@ -78,7 +95,7 @@ export async function loadCart(db: Db, userId: string) {
     .where(eq(cartItems.userId, userId))
     .orderBy(dishes.id);
   const restaurant = cart?.restaurantId ? await findRestaurant(db, cart.restaurantId) : null;
-  return { version: cart?.version ?? 1, restaurant, lines };
+  return { version: cart?.version ?? 1, restaurant, lines, orderAllergens: row?.words ?? [] };
 }
 
 /** Every change to a cart goes through here, so the version always moves with it. */
@@ -90,10 +107,58 @@ async function saveCart(tx: Db, userId: string, restaurantId: string | null, now
   await markOfferStale(tx, userId);
 }
 
-/** The row stays, so the version never restarts and an old confirmation can't match again. */
+/**
+ * For a placed order or a cleared cart, so what was named for that order ends here. The row
+ * stays, so the version never restarts and an old confirmation can't match again.
+ */
 export async function emptyCart(tx: Db, userId: string, now: Date) {
   await tx.delete(cartItems).where(eq(cartItems.userId, userId));
+  await tx.update(genieState).set({ orderAllergens: [] }).where(eq(genieState.userId, userId));
   await saveCart(tx, userId, null, now);
+}
+
+export interface AllergyChange {
+  add: string[];
+  /** The words to lift, or every one of them. */
+  lift: string[] | "all";
+}
+
+/**
+ * Records what the user said to avoid, or to stop avoiding, for this order. The profile is
+ * never written. If what may be ordered changes, so does the cart version, which voids every
+ * preview of the cart.
+ */
+export function setOrderAllergens(
+  ctx: CommerceContext,
+  { add, lift }: AllergyChange,
+): Promise<Result<{ added: string[]; lifted: string[] }>> {
+  const userId = ctx.user.id;
+  const now = ctx.now ?? new Date();
+  return atomically<{ added: string[]; lifted: string[] }>(ctx.db, async (tx) => {
+    const loaded = await loadProfile(tx, userId);
+    if (!loaded.ok) return loaded;
+    const cart = await lockCart(tx, userId);
+    const before = await orderAllergens(tx, userId);
+    const kept = lift === "all" ? [] : before.filter((word) => !lift.includes(word));
+    const next = normalizeAllergens([...kept, ...add]).slice(0, 20);
+    const inForce = (words: string[]) =>
+      normalizeAllergens([...loaded.data.allergens, ...words]);
+    const was = inForce(before);
+    const is = inForce(next);
+    const added = is.filter((word) => !was.includes(word));
+    const lifted = was.filter((word) => !is.includes(word));
+
+    if (next.join() !== before.join()) {
+      await tx
+        .insert(genieState)
+        .values({ userId, chatId: "", turnId: "", orderAllergens: next })
+        .onConflictDoUpdate({ target: genieState.userId, set: { orderAllergens: next } });
+      if (added.length > 0 || lifted.length > 0) {
+        await saveCart(tx, userId, cart.restaurantId, now);
+      }
+    }
+    return ok({ added, lifted });
+  });
 }
 
 function cartView(
@@ -127,6 +192,7 @@ function cartView(
     eta_minutes: eta,
     version: cart.version,
     unchecked_allergens: rules.unchecked,
+    ...(cart.orderAllergens.length > 0 && { order_allergens: cart.orderAllergens }),
   };
 }
 
@@ -135,7 +201,7 @@ export async function getCart(ctx: CommerceContext): Promise<Result<CartView>> {
   if (!loaded.ok) return loaded;
   const cart = await loadCart(ctx.db, ctx.user.id);
   const now = ctx.now ?? new Date();
-  const rules = buildRules(loaded.data);
+  const rules = buildRules(loaded.data, { exclude_allergens: cart.orderAllergens });
   return ok(cartView(cart, loaded.data, rules, now, resolveSettings(ctx.settings)));
 }
 
@@ -143,6 +209,8 @@ interface Step {
   tx: Db;
   cart: typeof carts.$inferSelect;
   rules: Rules;
+  /** Named for this order only (P36). */
+  avoid: string[];
   now: Date;
   settings: Settings;
 }
@@ -158,11 +226,15 @@ function changeCart(
   return atomically<CartView>(ctx.db, async (tx) => {
     const loaded = await loadProfile(tx, ctx.user.id);
     if (!loaded.ok) return loaded;
-    const rules = buildRules(loaded.data, { exclude_allergens: excluded });
     const cart = await lockCart(tx, ctx.user.id);
-    const refusal = await change({ tx, cart, rules, now, settings });
+    const avoid = await orderAllergens(tx, ctx.user.id);
+    const rulesFor = (words: string[]) =>
+      buildRules(loaded.data, { exclude_allergens: [...words, ...(excluded ?? [])] });
+    const refusal = await change({ tx, cart, rules: rulesFor(avoid), avoid, now, settings });
     if (refusal) return refusal;
-    return ok(cartView(await loadCart(tx, ctx.user.id), loaded.data, rules, now, settings));
+    const after = await loadCart(tx, ctx.user.id);
+    const rules = rulesFor(after.orderAllergens);
+    return ok(cartView(after, loaded.data, rules, now, settings));
   });
 }
 
@@ -290,8 +362,8 @@ export async function removeItem(
 }
 
 export function clearCart(ctx: CommerceContext): Promise<Result<CartView>> {
-  return changeCart(ctx, undefined, async ({ tx, cart, now }) => {
-    if (cart.restaurantId) await emptyCart(tx, ctx.user.id, now);
+  return changeCart(ctx, undefined, async ({ tx, cart, avoid, now }) => {
+    if (cart.restaurantId || avoid.length > 0) await emptyCart(tx, ctx.user.id, now);
     return null;
   });
 }

@@ -5,11 +5,14 @@ import { MockLanguageModelV4 } from "ai/test";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as genieRoute from "@/app/api/genie/route";
+import * as ordersRoute from "@/app/api/orders/route";
+import * as previewRoute from "@/app/api/orders/preview/route";
 import * as profileRoute from "@/app/api/profile/route";
 import intents from "@/data/intents.json";
 import { SESSION_COOKIE } from "@/lib/auth/request";
 import { issueToken } from "@/lib/auth/tokens";
 import { addItem, clearCart, getCart, removeItem } from "@/lib/commerce/cart";
+import { getProfile } from "@/lib/commerce/profile";
 import { canonicalCity } from "@/lib/commerce/cities";
 import { listOrders, placeOrder, previewOrder } from "@/lib/commerce/orders";
 import { buildRules, dishBlocks } from "@/lib/commerce/safety";
@@ -1186,5 +1189,150 @@ describe("a budget while another stands", () => {
     const reply = await send(who, "add the Mysore Masala Dosa under 300", { model });
     expect(reply.text).not.toContain("was not added");
     expect(reply.text).toContain('say "budget" with the new amount');
+  });
+});
+
+describe("a question is never a change (DEF-09)", () => {
+  it.each([
+    "Give me the price of Mysore Masala Dosa",
+    "Can I get the price of Mysore Masala Dosa?",
+    "I want to know the price of Mysore Masala Dosa",
+  ])("%j adds nothing, even if the model tries", async (message) => {
+    const who = await signIn();
+    const reply = await send(who, message, { model: calling(["add_to_cart", { dish_id: DOSA }]) });
+    expect((await holdings(who)).cart).toEqual([]);
+    expect(reply.text).toContain("Reply yes.");
+  });
+
+  it("does not cancel an order when the user asks how to", async () => {
+    const who = await signIn();
+    const placed = await order(who, DOSA);
+    const before = await holdings(who);
+    const model = calling(["cancel_order", { order_id: placed.order_id }]);
+    await send(who, "I want to know how to cancel my order", { model });
+    expect(await holdings(who)).toEqual(before);
+  });
+
+  it("does not clear a cart that was to be shown unchanged", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const model = calling(["clear_cart", {}]);
+    await send(who, "show my cart without changing anything", { model });
+    expect((await holdings(who)).cart).toEqual([`${DOSA} x1`]);
+  });
+});
+
+describe("an allergy named for one order (P36)", () => {
+  /** A ₹148 dairy dessert at R007, open, in Bengaluru. */
+  const CUSTARD = "D0153";
+  const FRIEND = "my friend has a dairy allergy";
+
+  const cartOf = async (who: Person) => unwrap(await getCart(engine(who)));
+  const savedProfile = async (who: Person) => unwrap(await getProfile(engine(who))).allergens;
+
+  function press(route: Pick<typeof previewRoute, "POST">, who: Person, path: string, body: object) {
+    return route.POST(
+      new Request(`http://localhost${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: who.cookie },
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
+  async function previewed() {
+    const who = await signIn({ allergens: [] });
+    await put(who, CUSTARD);
+    const reply = await send(who, "checkout", { model: calling(["preview_order", {}]) });
+    expect(reply.text).toContain("Place this order");
+    return { who, preview: reply.outputs[0] };
+  }
+
+  it("voids the preview, for the button and for Genie, and leaves the profile alone", async () => {
+    const { who, preview } = await previewed();
+    const told = await send(who, FRIEND);
+    expect(told.text).toContain("also avoiding dairy. Your saved profile is unchanged.");
+    expect(told.text).toContain("Fruit Custard in your cart can't be ordered with that.");
+
+    const cart = await cartOf(who);
+    expect(cart.order_allergens).toEqual(["dairy"]);
+    expect(cart.version).toBeGreaterThan(preview.cart_version);
+    expect(cart.items[0].blocked).toMatchObject([{ code: "ALLERGEN_CONFLICT" }]);
+
+    // The button, pressed on the old preview, then a new preview.
+    const confirmation_id = preview.confirmation_id;
+    const reused = await press(ordersRoute, who, "/api/orders", { confirmation_id });
+    expect(await reused.json()).toMatchObject({ code: "CART_CHANGED" });
+    const again = await press(previewRoute, who, "/api/orders/preview", {});
+    expect(await again.json()).toMatchObject({ code: "ALLERGEN_CONFLICT" });
+
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toEqual([]);
+    expect(await savedProfile(who)).toEqual([]);
+  });
+
+  it("refuses to add what it rules out, and lets the user lift it", async () => {
+    const who = await signIn({ allergens: [] });
+    await send(who, FRIEND);
+    const model = () => calling(["add_to_cart", { dish_id: CUSTARD }]);
+    const refused = await send(who, "add fruit custard", { model: model() });
+    expect(refused.outputs[0]).toMatchObject({ code: "ALLERGEN_CONFLICT" });
+    expect((await holdings(who)).cart).toEqual([]);
+
+    const lifted = await send(who, "remove the dairy restriction");
+    expect(lifted.text).toContain("I've stopped avoiding dairy for this order.");
+    await send(who, "add fruit custard", { model: model() });
+    expect((await holdings(who)).cart).toEqual([`${CUSTARD} x1`]);
+  });
+
+  it("keeps the search to dishes without it", async () => {
+    const who = await signIn({ allergens: [] });
+    await send(who, FRIEND);
+    const model = calling(["search_restaurants", { query: "custard" }]);
+    const reply = await send(who, "find custard", { model });
+    expect(reply.outputs[0]).toMatchObject({ total_restaurants: 0 });
+  });
+
+  it("ends when the order is placed", async () => {
+    const who = await signIn({ allergens: [] });
+    await put(who, DOSA);
+    await send(who, "no dairy for this order");
+    await send(who, "checkout", { model: calling(["preview_order", {}]) });
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toHaveLength(1);
+    expect((await cartOf(who)).order_allergens).toBeUndefined();
+  });
+
+  it("ends when the cart is cleared, and an offer to clear it says so", async () => {
+    const who = await signIn({ allergens: [] });
+    await put(who, DOSA);
+    await send(who, "no dairy for this order");
+    const offered = await send(who, "hmm", { model: calling(["clear_cart", {}]) });
+    expect(offered.text).toContain("Empty the cart (1 item) and stop avoiding dairy");
+    await send(who, "yes");
+    expect((await cartOf(who)).order_allergens).toBeUndefined();
+  });
+
+  it.each([
+    ["at once", "my friend has a dairy allergy, clear the cart and add fruit custard"],
+    ["after a yes", "my friend has a dairy allergy"],
+  ])("survives a cart cleared by the same request, %s", async (_, message) => {
+    const who = await signIn({ allergens: [] });
+    await put(who, DOSA);
+    const model = calling(["clear_cart", {}], ["add_to_cart", { dish_id: CUSTARD }]);
+    await send(who, message, { model });
+    await send(who, "yes");
+    expect((await holdings(who)).cart).toEqual([]);
+    expect((await cartOf(who)).order_allergens).toEqual(["dairy"]);
+  });
+
+  it("changes nothing when the profile already rules it out", async () => {
+    const who = await signIn({ allergens: ["dairy"] });
+    await put(who, DOSA);
+    const { confirmation_id } = unwrap(await previewOrder(engine(who)));
+    const told = await send(who, "no dairy please");
+    expect(told.text).not.toContain("also avoiding");
+    const placed = await press(ordersRoute, who, "/api/orders", { confirmation_id });
+    expect(placed.status).toBe(201);
   });
 });

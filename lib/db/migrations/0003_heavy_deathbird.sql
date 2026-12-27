@@ -1,0 +1,1 @@
+ALTER TABLE "genie_state" ADD COLUMN "order_allergens" text[] DEFAULT '{}'::text[] NOT NULL;
