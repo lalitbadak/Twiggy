@@ -34,6 +34,26 @@ export function safetyText(profile: StripProfile | null): string {
   return [DIET_LABELS[diet], avoiding, city, PROMISE].join(" · ");
 }
 
+/** An error about the cart, and the version of the cart it was about. */
+export interface CartProblem {
+  text: string;
+  version?: number;
+}
+
+/**
+ * The problem as it now stands. Its version is read once the refresh after the action is in.
+ * A later change to the cart, made here, in the chat or anywhere else, takes the message with it.
+ */
+export function cartProblem(
+  problem: CartProblem | undefined,
+  version: number | undefined,
+  busy: boolean,
+): CartProblem | undefined {
+  if (!problem || busy || version === undefined) return problem;
+  if (problem.version === undefined) return { ...problem, version };
+  return problem.version === version ? problem : undefined;
+}
+
 export type PreviewState = "current" | "loading" | "expired" | "changed" | "unavailable";
 
 /**

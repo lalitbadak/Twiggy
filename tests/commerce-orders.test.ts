@@ -114,6 +114,57 @@ describe("previewOrder", () => {
   });
 });
 
+describe("a later preview attempt voids the earlier ones (P6)", () => {
+  /** A veg dish at R001 with gluten in it. */
+  const UPMA = "D0003";
+
+  it.each<[string, PreviewInput, string]>([
+    ["names an allergen in the cart", { exclude_allergens: ["gluten"] }, "ALLERGEN_CONFLICT"],
+    ["is over its budget", { budget: 100 }, "OVER_BUDGET"],
+    ["has no data to check", { exclude_allergens: ["sesame"] }, "UNCHECKED_ALLERGENS"],
+    ["is not valid input", { budget: -1 }, "INVALID_INPUT"],
+  ])("voids it when the new attempt %s", async (_, input, code) => {
+    const ctx = await withCart({}, UPMA);
+    const { confirmation_id } = await preview(ctx);
+    expect(codeOf(await previewOrder(ctx, input))).toBe(code);
+    expect(codeOf(await place(ctx, confirmation_id))).toBe("CONFIRMATION_EXPIRED");
+    expect(await ordersOf(ctx)).toEqual([]);
+  });
+
+  it("stays void once what refused the new attempt is over", async () => {
+    const ctx = await withCart();
+    const { confirmation_id } = await preview(ctx);
+    const setOpen = (isOpen: boolean) =>
+      db.update(restaurants).set({ isOpen }).where(eq(restaurants.id, "R001"));
+
+    await setOpen(false);
+    try {
+      expect(codeOf(await previewOrder(ctx))).toBe("RESTAURANT_CLOSED");
+    } finally {
+      await setOpen(true);
+    }
+    expect(codeOf(await place(ctx, confirmation_id))).toBe("CONFIRMATION_EXPIRED");
+  });
+
+  it("leaves only the newest usable, and a used one still answers as used", async () => {
+    const ctx = await withCart();
+    const first = await preview(ctx);
+    const second = await preview(ctx);
+    expect(codeOf(await place(ctx, first.confirmation_id))).toBe("CONFIRMATION_EXPIRED");
+    expect(codeOf(await place(ctx, second.confirmation_id))).toBe("OK");
+
+    expect(codeOf(await previewOrder(ctx))).toBe("EMPTY_CART");
+    expect(codeOf(await place(ctx, second.confirmation_id))).toBe("CONFIRMATION_USED");
+  });
+
+  it("leaves another user's preview alone", async () => {
+    const theirs = await withCart();
+    const { confirmation_id } = await preview(theirs);
+    await previewOrder(await withCart(), { budget: 1 });
+    expect(codeOf(await place(theirs, confirmation_id))).toBe("OK");
+  });
+});
+
 describe("orders above ₹2,000", () => {
   it("needs no flag at 2,000 and a second yes at 2,001", async () => {
     await withDish("D0002", { price: 2000 }, async () => {
@@ -252,7 +303,6 @@ describe("safety is checked again when ordering", () => {
     await setOpen(false);
     try {
       expect(codeOf(await place(ctx, confirmation_id))).toBe("RESTAURANT_CLOSED");
-      expect(codeOf(await previewOrder(ctx))).toBe("RESTAURANT_CLOSED");
     } finally {
       await setOpen(true);
     }

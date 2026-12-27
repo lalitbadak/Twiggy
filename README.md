@@ -198,7 +198,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 813 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 858 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.

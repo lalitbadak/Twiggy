@@ -159,6 +159,11 @@ describe("normalizeAllergens", () => {
     ["soy beans", ["soy"]],
     ["fishes", ["fish"]],
     ["sea food", ["shellfish", "fish"]],
+    ["celiac", ["gluten"]],
+    ["Coeliac", ["gluten"]],
+    ["celiacs", ["gluten"]],
+    ["coeliac disease", ["gluten"]],
+    ["Celiac-Disease", ["gluten"]],
   ])("reads %j", (word, expected) => {
     expect(normalizeAllergens([word])).toEqual(expected);
   });

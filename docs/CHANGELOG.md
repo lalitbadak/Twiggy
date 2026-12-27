@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-27: QA safety fixes, with spec changes
+
+- Every preview attempt, refused ones included, now voids earlier unused confirmations. Placing one returns `CONFIRMATION_EXPIRED`. A call whose arguments fail the MCP or Genie schema check never reaches the engine, so it voids nothing.
+- An allergy named for one order now ends only when the order is placed or the user lifts it in chat. Clearing the cart, replacing it and switching restaurant keep it (changes P36).
+- "Celiac" and "coeliac" read as `gluten`, in chat and in allergen lists.
+- A preview asked for with "don't place the order" asks no question and leaves nothing for a "yes".
+- The restaurant menu drops a cart error once the cart changes. It now shares that rule with the cart panel (`cartProblem` in `lib/web/format.ts`).
+- Updated `docs/SPEC.md`: P6, P20, P36 and two Genie points.
+- Added 45 tests and updated three that expected the old behaviour. 40 tests fail on the previous code, 12 of them only because the function they call did not exist.
+- Both screens were run in Chromium against an in-memory API, before and after.
+- `typecheck`, `lint`, `test` (858 passed) and `build` passed. The end-to-end suite and the model eval were not run.
+- Committed, not pushed.
+
 ## 2026-12-27: QA fixes within the current spec
 
 - A preview refused because a change was still waiting no longer counts as tried, so the app previews after the change.

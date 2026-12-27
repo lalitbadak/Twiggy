@@ -1,6 +1,14 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { addItem, clearCart, getCart, removeItem, setQuantity } from "@/lib/commerce/cart";
+import {
+  addItem,
+  clearCart,
+  getCart,
+  removeItem,
+  setOrderAllergens,
+  setQuantity,
+} from "@/lib/commerce/cart";
+import { placeOrder, previewOrder } from "@/lib/commerce/orders";
 import type { Db } from "@/lib/db";
 import { carts, users } from "@/lib/db/schema";
 import {
@@ -196,6 +204,43 @@ describe("guardrails when adding", () => {
     );
     expect(codeOf(await setQuantity(ctx, { dish_id: dairy.id, quantity: 1 }))).toBe("OK");
     expect(codeOf(await removeItem(ctx, { dish_id: dairy.id }))).toBe("OK");
+  });
+});
+
+describe("an allergy for one order outlives the cart (P36)", () => {
+  /** R007, Bengaluru: a dairy custard, and a chikki with peanut but no dairy. */
+  const CUSTARD = "D0153";
+  const CHIKKI = "D0156";
+
+  async function avoidingDairy() {
+    const ctx = await shopper({ allergens: [] });
+    unwrap(await addItem(ctx, { dish_id: DOSA }));
+    unwrap(await setOrderAllergens(ctx, { add: ["dairy"], lift: [] }));
+    return ctx;
+  }
+  const avoided = async (ctx: Awaited<ReturnType<typeof shopper>>) =>
+    unwrap(await getCart(ctx)).order_allergens;
+
+  it.each<[string, (ctx: Awaited<ReturnType<typeof shopper>>) => Promise<unknown>]>([
+    ["the cart is cleared", (ctx) => clearCart(ctx)],
+    ["the last dish is removed", (ctx) => removeItem(ctx, { dish_id: DOSA })],
+    [
+      "another restaurant replaces it",
+      (ctx) => addItem(ctx, { dish_id: CHIKKI }, { replaceCart: true }),
+    ],
+  ])("stays when %s, and blocks the new restaurant's dairy", async (_, change) => {
+    const ctx = await avoidingDairy();
+    await change(ctx);
+    expect(await avoided(ctx)).toEqual(["dairy"]);
+    const refused = await addItem(ctx, { dish_id: CUSTARD }, { replaceCart: true });
+    expect(codeOf(refused)).toBe("ALLERGEN_CONFLICT");
+  });
+
+  it("ends when the order is placed", async () => {
+    const ctx = await avoidingDairy();
+    const { confirmation_id } = unwrap(await previewOrder(ctx));
+    unwrap(await placeOrder(ctx, { confirmation_id }));
+    expect(await avoided(ctx)).toBeUndefined();
   });
 });
 

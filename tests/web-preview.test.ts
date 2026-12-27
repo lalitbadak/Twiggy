@@ -1,13 +1,14 @@
 // When the web app may still offer the Confirm button (DEF-12, DEF-19), on real engine data.
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { addItem, getCart, setOrderAllergens } from "@/lib/commerce/cart";
+import { addItem, getCart, setOrderAllergens, setQuantity } from "@/lib/commerce/cart";
 import { previewOrder } from "@/lib/commerce/orders";
 import type { CommerceContext } from "@/lib/commerce/types";
 import type { Db } from "@/lib/db";
 import { restaurants, users } from "@/lib/db/schema";
-import { previewState } from "@/lib/web/format";
+import { cartProblem, previewState } from "@/lib/web/format";
 import {
+  codeOf,
   contextFor,
   createCatalogDb,
   createUser,
@@ -44,6 +45,30 @@ const stateOf = async (
 
 const setProfile = (ctx: CommerceContext, values: Partial<typeof users.$inferInsert>) =>
   db.update(users).set(values).where(eq(users.id, ctx.user.id));
+
+describe("cartProblem, the error on the menu and in the cart", () => {
+  const versionOf = async (ctx: CommerceContext) => unwrap(await getCart(ctx)).version;
+
+  it("stays while the cart is as it was, and goes with its next change", async () => {
+    const ctx = contextFor(db, await createUser(db));
+    unwrap(await addItem(ctx, { dish_id: DOSA }));
+    // A dish from another restaurant is refused, which changes nothing.
+    const refused = await addItem(ctx, { dish_id: "D0153" });
+    expect(codeOf(refused)).toBe("DIFFERENT_RESTAURANT");
+
+    const shown = cartProblem({ text: "Refused." }, await versionOf(ctx), false);
+    expect(cartProblem(shown, await versionOf(ctx), false)).toBe(shown);
+    unwrap(await setQuantity(ctx, { dish_id: DOSA, quantity: 2 }));
+    expect(cartProblem(shown, await versionOf(ctx), false)).toBeUndefined();
+  });
+
+  it("takes the cart's version only once the action and its refresh are done", () => {
+    const fresh = { text: "Refused." };
+    expect(cartProblem(fresh, 1, true)).toBe(fresh);
+    expect(cartProblem(fresh, undefined, false)).toBe(fresh);
+    expect(cartProblem(fresh, 2, false)).toEqual({ text: "Refused.", version: 2 });
+  });
+});
 
 describe("previewState", () => {
   it("is current while nothing has changed", async () => {

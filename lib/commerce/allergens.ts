@@ -43,7 +43,8 @@ const OTHER_WORDS: ReadonlyArray<readonly [readonly Allergen[], readonly string[
     ],
   ],
   [["dairy"], ["milk", "lactose"]],
-  [["gluten"], ["wheat"]],
+  [["gluten"], ["wheat", "celiac", "celiacs", "coeliac", "coeliacs"]],
+  [["gluten"], ["celiac disease", "coeliac disease"]],
   [["soy"], ["soya", "soybean", "soybeans", "soy bean", "soy beans", "soya bean", "soya beans"]],
   [["egg"], ["eggs"]],
   [

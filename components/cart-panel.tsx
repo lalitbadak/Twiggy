@@ -7,7 +7,13 @@ import { useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
 import type { OrderView, PreviewData } from "@/lib/commerce/orders";
 import { api, messageOf } from "@/lib/web/api";
-import { allergenLabel, previewState, rupees } from "@/lib/web/format";
+import {
+  allergenLabel,
+  cartProblem,
+  previewState,
+  rupees,
+  type CartProblem,
+} from "@/lib/web/format";
 import { deliberate } from "@/lib/web/press";
 import { useClock, type Live } from "@/lib/web/use-live";
 
@@ -25,17 +31,11 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
   const [spent, setSpent] = useState<string>();
   const [largeAsked, setLargeAsked] = useState<string>();
   const [busy, setBusy] = useState(false);
-  /** What went wrong, and the version of the cart it was about. */
-  const [problem, setProblem] = useState<{ text: string; version?: number }>();
+  const [kept, setProblem] = useState<CartProblem>();
   const view = cart.data;
 
-  // The version is read once the refresh after the action is in. A later change to the cart,
-  // made here, in the chat or anywhere else, takes the message with it.
-  if (!busy && view && problem && problem.version === undefined) {
-    setProblem({ ...problem, version: view.version });
-  }
-  const outdated = problem?.version !== undefined && problem.version !== view?.version;
-  const failure = outdated ? undefined : problem?.text;
+  const problem = cartProblem(kept, view?.version, busy);
+  if (problem !== kept) setProblem(problem);
 
   // A confirmation lasts 10 minutes, so the later expiry is the newer preview.
   const latest = [own, suggested]
@@ -251,9 +251,9 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
           </Link>
         </p>
       )}
-      {(failure ?? cart.error) && (
+      {(problem?.text ?? cart.error) && (
         <p role="alert" className="problem mt-3">
-          {failure ?? cart.error}
+          {problem?.text ?? cart.error}
         </p>
       )}
     </section>

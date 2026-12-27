@@ -8,7 +8,7 @@ import {
   restaurants,
   type OrderSnapshot,
 } from "../db/schema";
-import { emptyCart, loadCart, lockCart } from "./cart";
+import { emptyCart, endOrderAllergens, loadCart, lockCart } from "./cart";
 import {
   deliveryPoint,
   resolveSettings,
@@ -133,10 +133,37 @@ export interface PreviewData {
   unchecked_allergens: string[];
 }
 
-/** Checks the cart and issues the only thing place_order accepts: a confirmation id. */
+/**
+ * Ends every confirmation the user hasn't used. Call it inside a transaction: the cart lock
+ * keeps it from crossing a place_order in flight. A date long past reads as expired whatever a
+ * server's clock says.
+ */
+export async function voidPreviews(tx: Db, userId: string) {
+  await lockCart(tx, userId);
+  await tx
+    .update(orderConfirmations)
+    .set({ expiresAt: new Date(0) })
+    .where(and(eq(orderConfirmations.userId, userId), isNull(orderConfirmations.usedAt)));
+}
+
+/**
+ * Checks the cart and issues the only thing place_order accepts: a confirmation id. Every
+ * attempt, refused or not, voids the earlier ones, so only the newest can be placed (P6).
+ */
 export async function previewOrder(
   ctx: CommerceContext,
   input: PreviewInput = {},
+): Promise<Result<PreviewData>> {
+  return ctx.db.transaction(async (tx) => {
+    await voidPreviews(tx, ctx.user.id);
+    // A refusal rolls back only the attempt inside, so the voiding stands.
+    return atomically<PreviewData>(tx, (attempt) => issuePreview({ ...ctx, db: attempt }, input));
+  });
+}
+
+async function issuePreview(
+  ctx: CommerceContext,
+  input: PreviewInput,
 ): Promise<Result<PreviewData>> {
   const parsed = parseInput(previewInput, input);
   if (!parsed.ok) return parsed;
@@ -144,82 +171,81 @@ export async function previewOrder(
   const userId = ctx.user.id;
   const now = ctx.now ?? new Date();
   const settings = resolveSettings(ctx.settings);
+  const tx = ctx.db;
 
-  return atomically<PreviewData>(ctx.db, async (tx) => {
-    const loaded = await loadProfile(tx, userId);
-    if (!loaded.ok) return loaded;
-    const profile = loaded.data;
-    const cart = await lockCart(tx, userId);
-    const { restaurant, lines, orderAllergens } = await loadCart(tx, userId);
-    if (!restaurant || lines.length === 0) return refuse("EMPTY_CART", "Your cart is empty.");
+  const loaded = await loadProfile(tx, userId);
+  if (!loaded.ok) return loaded;
+  const profile = loaded.data;
+  const cart = await lockCart(tx, userId);
+  const { restaurant, lines, orderAllergens } = await loadCart(tx, userId);
+  if (!restaurant || lines.length === 0) return refuse("EMPTY_CART", "Your cart is empty.");
 
-    const rules = buildRules(profile, {
-      exclude_allergens: [...orderAllergens, ...exclude_allergens],
-    });
-    const refusal = checkOrder(rules, restaurant, lines, now, settings);
-    if (refusal) return refusal;
-    if (rules.unchecked.length > 0 && !accept_unchecked_allergens) {
-      return refuseUnchecked(rules.unchecked);
-    }
+  const rules = buildRules(profile, {
+    exclude_allergens: [...orderAllergens, ...exclude_allergens],
+  });
+  const refusal = checkOrder(rules, restaurant, lines, now, settings);
+  if (refusal) return refusal;
+  if (rules.unchecked.length > 0 && !accept_unchecked_allergens) {
+    return refuseUnchecked(rules.unchecked);
+  }
 
-    const items = priced(lines);
-    const total = totalOf(items);
-    // A budget stated in the request is a hard cap (P7).
-    if (budget !== undefined && total > budget) {
-      return refuse("OVER_BUDGET", `The total is ₹${total}, over the ₹${budget} budget.`, {
-        total,
-        budget,
-      });
-    }
-
-    const delivery = { address: profile.address, ...deliveryPoint(profile) };
-    const etaMinutes = longestPrep(lines) + travelMinutes(restaurant, delivery);
-    const snapshot: Snapshot = {
-      restaurantId: restaurant.id,
-      items,
-      delivery,
-      etaMinutes,
-      excludeAllergens: exclude_allergens,
-      acceptedUnchecked: rules.unchecked,
-    };
-    const [confirmation] = await tx
-      .insert(orderConfirmations)
-      .values({
-        userId,
-        cartVersion: cart.version,
-        total,
-        snapshot,
-        expiresAt: new Date(now.getTime() + CONFIRMATION_TTL_MS),
-        createdAt: now,
-      })
-      .returning();
-
-    const large = total > LARGE_ORDER_RUPEES;
-    const warnings: string[] = [];
-    // The profile budget is only a default, so going over it is a warning (P7).
-    if (profile.budget && total > profile.budget) {
-      warnings.push(`This is above your usual budget of ₹${profile.budget}.`);
-    }
-    if (large) {
-      warnings.push("This is above ₹2,000. Ask the user again, then set confirm_large_order.");
-    }
-    if (rules.unchecked.length > 0) {
-      warnings.push(`No allergen data on: ${rules.unchecked.join(", ")}.`);
-    }
-
-    return ok({
-      confirmation_id: confirmation.id,
-      expires_at: confirmation.expiresAt.toISOString(),
-      cart_version: cart.version,
-      restaurant: { restaurant_id: restaurant.id, name: restaurant.name },
-      items: itemViews(items),
+  const items = priced(lines);
+  const total = totalOf(items);
+  // A budget stated in the request is a hard cap (P7).
+  if (budget !== undefined && total > budget) {
+    return refuse("OVER_BUDGET", `The total is ₹${total}, over the ₹${budget} budget.`, {
       total,
-      eta_minutes: etaMinutes,
-      delivery_address: profile.address,
-      requires_large_order_confirmation: large,
-      warnings,
-      unchecked_allergens: rules.unchecked,
+      budget,
     });
+  }
+
+  const delivery = { address: profile.address, ...deliveryPoint(profile) };
+  const etaMinutes = longestPrep(lines) + travelMinutes(restaurant, delivery);
+  const snapshot: Snapshot = {
+    restaurantId: restaurant.id,
+    items,
+    delivery,
+    etaMinutes,
+    excludeAllergens: exclude_allergens,
+    acceptedUnchecked: rules.unchecked,
+  };
+  const [confirmation] = await tx
+    .insert(orderConfirmations)
+    .values({
+      userId,
+      cartVersion: cart.version,
+      total,
+      snapshot,
+      expiresAt: new Date(now.getTime() + CONFIRMATION_TTL_MS),
+      createdAt: now,
+    })
+    .returning();
+
+  const large = total > LARGE_ORDER_RUPEES;
+  const warnings: string[] = [];
+  // The profile budget is only a default, so going over it is a warning (P7).
+  if (profile.budget && total > profile.budget) {
+    warnings.push(`This is above your usual budget of ₹${profile.budget}.`);
+  }
+  if (large) {
+    warnings.push("This is above ₹2,000. Ask the user again, then set confirm_large_order.");
+  }
+  if (rules.unchecked.length > 0) {
+    warnings.push(`No allergen data on: ${rules.unchecked.join(", ")}.`);
+  }
+
+  return ok({
+    confirmation_id: confirmation.id,
+    expires_at: confirmation.expiresAt.toISOString(),
+    cart_version: cart.version,
+    restaurant: { restaurant_id: restaurant.id, name: restaurant.name },
+    items: itemViews(items),
+    total,
+    eta_minutes: etaMinutes,
+    delivery_address: profile.address,
+    requires_large_order_confirmation: large,
+    warnings,
+    unchecked_allergens: rules.unchecked,
   });
 }
 
@@ -361,6 +387,7 @@ export async function placeOrder(
       .returning();
     await tx.insert(orderItems).values(items.map((item) => ({ orderId: order.id, ...item })));
     await emptyCart(tx, userId, now);
+    await endOrderAllergens(tx, userId);
     return ok(orderView(order, restaurant.name, items, now));
   });
 }

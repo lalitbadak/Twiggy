@@ -108,13 +108,18 @@ async function saveCart(tx: Db, userId: string, restaurantId: string | null, now
 }
 
 /**
- * For a placed order or a cleared cart, so what was named for that order ends here. The row
- * stays, so the version never restarts and an old confirmation can't match again.
+ * For a placed order, a cleared cart or a switch of restaurant. The row stays, so the version
+ * never restarts and an old confirmation can't match again. What was named for this order
+ * stays too (P36).
  */
 export async function emptyCart(tx: Db, userId: string, now: Date) {
   await tx.delete(cartItems).where(eq(cartItems.userId, userId));
-  await tx.update(genieState).set({ orderAllergens: [] }).where(eq(genieState.userId, userId));
   await saveCart(tx, userId, null, now);
+}
+
+/** A placed order ends what was named for it. Otherwise only the user lifts it (P36). */
+export async function endOrderAllergens(tx: Db, userId: string) {
+  await tx.update(genieState).set({ orderAllergens: [] }).where(eq(genieState.userId, userId));
 }
 
 export interface AllergyChange {
@@ -368,8 +373,8 @@ export async function removeItem(
 }
 
 export function clearCart(ctx: CommerceContext): Promise<Result<CartView>> {
-  return changeCart(ctx, undefined, async ({ tx, cart, avoid, now }) => {
-    if (cart.restaurantId || avoid.length > 0) await emptyCart(tx, ctx.user.id, now);
+  return changeCart(ctx, undefined, async ({ tx, cart, now }) => {
+    if (cart.restaurantId) await emptyCart(tx, ctx.user.id, now);
     return null;
   });
 }

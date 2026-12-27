@@ -448,6 +448,19 @@ describe("what the tool list promises", () => {
     }
   });
 
+  it("can't place an earlier preview after a refused one (P6)", async () => {
+    const { client } = await signedIn({ allergens: [] });
+    await client.listTools();
+    await data<CartView>(client, "add_to_cart", { dish_id: DOSA });
+    const first = await data<PreviewData>(client, "preview_order");
+    const refused = await call(client, "preview_order", { budget: 1 });
+    expect(JSON.parse(refused.text)).toMatchObject({ code: "OVER_BUDGET" });
+    const placed = await call(client, "place_order", {
+      confirmation_id: first.confirmation_id,
+    });
+    expect(JSON.parse(placed.text)).toMatchObject({ code: "CONFIRMATION_EXPIRED" });
+  });
+
   it("shows and enforces what is avoided for one order (P36)", async () => {
     const { user, client } = await signedIn({ allergens: [] });
     await client.listTools();

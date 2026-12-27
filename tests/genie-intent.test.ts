@@ -11,6 +11,7 @@ import {
   readSwap,
   wantsPreview,
   saysName,
+  saysNoOrder,
   saysQuantity,
   words,
   type Change,
@@ -153,6 +154,11 @@ describe("readAllergies (P36)", () => {
     ["someone here has a kiwi allergy", ["kiwi"]],
     ["is this safe for a peanut allergy?", ["peanut"]],
     ["show me desserts, no peanuts please", ["peanut"]],
+    ["I'm celiac", ["gluten"]],
+    ["my friend is coeliac", ["gluten"]],
+    ["he has coeliac disease", ["gluten"]],
+    ["one of us is a celiac", ["gluten"]],
+    ["is the upma safe for someone with celiac disease?", ["gluten"]],
   ])("reads %j", (message, words) => {
     expect(readAllergies(message)?.add.sort()).toEqual(words.sort());
   });
@@ -168,6 +174,9 @@ describe("readAllergies (P36)", () => {
     "dairy is no problem",
     "no budget",
     "no onions, add the dosa",
+    "I'm not celiac",
+    "she isn't a coeliac",
+    "he doesn't have celiac disease",
   ])("finds nothing to avoid in %j", (message) => {
     expect(readAllergies(message)).toBeNull();
   });
@@ -178,6 +187,7 @@ describe("readAllergies (P36)", () => {
     ["dairy is fine now", ["dairy"]],
     ["clear the allergy restrictions", "all"],
     ["no more restrictions", "all"],
+    ["remove the celiac restriction", ["gluten"]],
   ])("reads %j as lifting", (message, lift) => {
     expect(readAllergies(message)).toEqual({ add: [], lift });
   });
@@ -501,6 +511,24 @@ describe("readSwap (DEF-05)", () => {
   ])("sees no swap asked for in %j", (message) => {
     expect(readSwap(message)).toBeNull();
   });
+});
+
+describe("saysNoOrder", () => {
+  it.each([
+    "swap the dosa for idli, show preview, don't place the order",
+    "show the preview but don't checkout",
+    "show me the preview without ordering",
+    "preview dikhao, order mat karo",
+    "don't place the order yet — swap the paneer for veg biryani and show a new preview",
+  ])("is true for %j", (message) => expect(saysNoOrder(message)).toBe(true));
+
+  it.each([
+    "show the preview",
+    "checkout",
+    "yes, place the order",
+    "don't order the paneer, add idli and checkout",
+    "why don't you order it",
+  ])("is false for %j", (message) => expect(saysNoOrder(message)).toBe(false));
 });
 
 describe("wantsPreview (DEF-08)", () => {

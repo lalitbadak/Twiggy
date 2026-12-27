@@ -22,12 +22,13 @@ import {
   createTurn,
   doneText,
   MODEL_TOOLS,
+  NOT_PLACED,
   onlyCancels,
   previewQuestion,
   previewSummary,
   previewWith,
 } from "./guard";
-import { readAllergies, readApproval, type Approval } from "./intent";
+import { readAllergies, readApproval, words, type Approval } from "./intent";
 import { cartLine, liveNote, readLive, type Live } from "./live";
 import { instructions } from "./prompt";
 import { saveMemory, takeMemory, type Pending, type ShownDish, type Taken } from "./state";
@@ -41,7 +42,6 @@ const SORRY = "Genie could not finish that. Please try again.";
 const CUT_OFF =
   "My last reply was cut off, so I did not act on that yes. Please ask me again.";
 const MOVED = "Nothing was changed. Your cart or profile changed after I asked.";
-const NOT_PLACED = "I haven't placed any order.";
 /** Shown when a turn would otherwise say nothing, as when the step limit ends on a tool call. */
 export const NO_REPLY =
   "I couldn't finish that answer. Check your cart and orders for anything that changed, or " +
@@ -183,8 +183,7 @@ async function acceptOffer(
   // offered on, which may have changed while that reply was still streaming.
   const version =
     offer.kind === "calls" && !onlyCancels(offer.calls) ? offer.cart_version : undefined;
-  const keep = offer.kind === "calls" ? offer.keep : undefined;
-  const results = await applyCalls(ctx, calls, requestId, budget, version, keep);
+  const results = await applyCalls(ctx, calls, requestId, budget, version);
   if (!results) return say(writer, movedReply(live));
   const failed = results.find((result) => !result.outcome.ok);
   // Show only what stands: after a failure the earlier calls were rolled back.
@@ -197,6 +196,10 @@ async function acceptOffer(
 
   // The preview the request asked for follows its change, and stops there.
   const follow = offer.kind === "calls" && (offer.then_preview || approval.preview);
+  // "Don't order", said now, or with the request unless this yes speaks of ordering.
+  const unasked = words(options.message).every((word) => word !== "place" && word !== "order");
+  const quiet =
+    approval.noOrder || (offer.kind === "calls" && offer.no_order === true && unasked);
   const notes = [doneText(results, follow)];
   if (follow) {
     // Going ahead without allergen data was part of the yes.
@@ -206,7 +209,7 @@ async function acceptOffer(
     show(writer, "preview_order", input, outcome);
     if (!outcome.ok) {
       notes.push(outcome.failure.error);
-    } else if (approval.noOrder) {
+    } else if (quiet) {
       // Shown, but nothing is offered, so a later "yes" places nothing.
       notes.push(previewSummary(outcome.data as unknown as PreviewData));
     } else {
@@ -217,7 +220,7 @@ async function acceptOffer(
       notes.push(previewQuestion(preview));
     }
   }
-  if (approval.noOrder) notes.push(NOT_PLACED);
+  if (quiet) notes.push(NOT_PLACED);
   say(writer, notes.join(" "));
 }
 
@@ -225,10 +228,8 @@ type Output = { held?: boolean; code?: string } | null;
 
 const listed = (words: string[]) => words.map((word) => word.replace("_", " ")).join(", ");
 
+/** What the message changed about what may be ordered. */
 interface Heard {
-  /** Allergens this message named. */
-  named: string[];
-  /** What it changed about what may be ordered. */
   added: string[];
   lifted: string[];
 }
@@ -236,10 +237,10 @@ interface Heard {
 /** Records what the message said to avoid for this order, before anything reads the cart. */
 async function hear({ ctx, message }: ReplyOptions): Promise<Heard> {
   const said = readAllergies(message);
-  if (!said) return { named: [], added: [], lifted: [] };
+  if (!said) return { added: [], lifted: [] };
   const changed = await setOrderAllergens(ctx, said);
   if (!changed.ok) throw new Error(changed.message);
-  return { named: said.add, ...changed.data };
+  return changed.data;
 }
 
 /** The change in the app's own words, so it doesn't depend on the model mentioning it. */
@@ -269,7 +270,6 @@ async function converse(
   heard: Heard,
 ) {
   const { ctx, model, requestId, message, profile, signal } = options;
-  const avoid = live?.cart.order_allergens ?? [];
   const turn = createTurn({
     ctx,
     requestId,
@@ -278,11 +278,7 @@ async function converse(
     budget,
     cleared,
     previous: pending,
-    avoid,
-    keep: heard.named,
-    ending: avoid.filter(
-      (word) => !heard.named.includes(word) && !profile.allergens.includes(word),
-    ),
+    avoid: live?.cart.order_allergens ?? [],
   });
   const tools: ToolSet = Object.fromEntries(
     MODEL_TOOLS.map((definition) => [

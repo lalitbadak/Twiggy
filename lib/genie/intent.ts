@@ -285,7 +285,9 @@ const NOT_A_PROBLEM = /^(?:is |are )?(?:no |not an? )?(?:problem|issue|issues)\b
 /** "not allergic to...", "doesnt have a...": says there is no allergy. */
 const DENIED =
   /(?:^| )(?:not|isnt|arent|never|no longer|(?:dont|doesnt|do not|does not) have(?: a| an| any)?|(?:have|has|got|having) no)$/;
-const MEDICAL = /allerg|intoleran/;
+const MEDICAL = /allerg|intoleran|co?eliac/;
+/** A condition, so naming it is enough: "my friend is coeliac". */
+const CONDITION = /^co?eliacs?$/;
 
 /** Words that sit where an allergen would, and are not one. */
 const NOT_A_FOOD = new Set([
@@ -306,6 +308,9 @@ function avoidedIn(tokens: string[], mentions: Mention[]): boolean[] {
     const before = tokens.slice(0, at).join(" ");
     const after = tokens.slice(end).join(" ");
     if (NOT_A_PROBLEM.test(after)) return false;
+    if (tokens.slice(start, end).some((token) => CONDITION.test(token))) {
+      return !DENIED.test(before);
+    }
     if (ALLERGIC_TO.test(before)) return !DENIED.test(before.replace(ALLERGIC_TO, "").trim());
     if (ALLERGY_AFTER.test(after)) return !DENIED.test(before);
     if (AVOID_AFTER.test(after)) return !DENIED.test(before);
@@ -476,6 +481,15 @@ const AFFIRMS =
 const NO_ORDER =
   /^(?:(?:please|pls|just|only|so|also) )*(?:(?:do not|dont|not|never|without) (?:(?:yet|actually) )?(?:place|placing|order|ordering|checkout|check out|checking out|buy|buying|send|sending|confirm(?:ing)?(?= (?:the |my )?order))(?: (?:the|my|a|an|this|that|it|order|anything|yet|now|just|please|pls|for|me))*|(?:abhi )?(?:order|place) (?:abhi )?(?:mat|nahi|nahin)(?: (?:karo|karna|kar|kariye|abhi))*)$/;
 
+/** A message's parts, so "don't place the order" reads by itself. */
+const replyParts = (message: string) =>
+  lower(message)
+    // "Yes don't place the order" is two things, comma or not.
+    .replace(/\b(do not|dont|never|without)\b/g, ", $1")
+    .split(/[,.;!\n]+|\b(?:but|and|lekin|magar)\b/)
+    .map(words)
+    .filter((part) => part.length > 0);
+
 /** Whether the verbs in a reply fit what was offered: "yes, cancel it" doesn't accept an add. */
 function fits(said: Set<string>, offered: Offered): boolean {
   const none = (verbs: string[]) => !verbs.some((verb) => said.has(verb));
@@ -511,13 +525,7 @@ export function readApproval(message: string, offered: Offered): Approval | null
     for (const word of words(message)) said.add(word);
   } else {
     if (message.includes("?")) return null;
-    const parts = lower(message)
-      // "Yes don't place the order" is two things, comma or not.
-      .replace(/\b(do not|dont|never|without)\b/g, ", $1")
-      .split(/[,.;!\n]+|\b(?:but|and|lekin|magar)\b/)
-      .map(words)
-      .filter((part) => part.length > 0);
-    for (const part of parts) {
+    for (const part of replyParts(message)) {
       const text = part.join(" ");
       if (NO_ORDER.test(text)) {
         noOrder = true;
@@ -553,6 +561,13 @@ const PREVIEW =
 
 /** A dash between two thoughts: "don't order yet — show the preview". */
 const DASH = /[—–]| -+ /;
+
+/** Whether the message says not to order: "show the preview, but don't place the order". */
+export const saysNoOrder = (message: string) =>
+  message
+    .split(DASH)
+    .flatMap(replyParts)
+    .some((part) => NO_ORDER.test(part.join(" ")));
 
 /** Whether the message asks to see the order preview, perhaps after a change. */
 export function wantsPreview(message: string): boolean {

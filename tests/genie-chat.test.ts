@@ -1312,15 +1312,29 @@ describe("an allergy named for one order (P36)", () => {
     expect((await cartOf(who)).order_allergens).toBeUndefined();
   });
 
-  it("ends when the cart is cleared, and an offer to clear it says so", async () => {
+  it("survives an offered clear, which promises to end nothing", async () => {
     const who = await signIn({ allergens: [] });
     await put(who, DOSA);
     await send(who, "no dairy for this order");
     const offered = await send(who, "hmm", { model: calling(["clear_cart", {}]) });
-    expect(offered.text).toContain("Empty the cart (1 item) and stop avoiding dairy");
+    expect(offered.text).toBe("Empty the cart (1 item)? Reply yes.");
     await send(who, "yes");
-    expect((await cartOf(who)).order_allergens).toBeUndefined();
+    expect((await holdings(who)).cart).toEqual([]);
+    expect((await cartOf(who)).order_allergens).toEqual(["dairy"]);
   });
+
+  it.each(["I'm celiac", "my friend is coeliac"])(
+    "takes %j as no gluten for this order",
+    async (message) => {
+      const who = await signIn({ allergens: [] });
+      const told = await send(who, message);
+      expect(told.text).toContain("also avoiding gluten");
+      const model = calling(["add_to_cart", { dish_id: "D0003" }]);
+      const refused = await send(who, "add rava upma", { model });
+      expect(refused.outputs[0]).toMatchObject({ code: "ALLERGEN_CONFLICT" });
+      expect((await holdings(who)).cart).toEqual([]);
+    },
+  );
 
   it("survives a cart cleared by the same request", async () => {
     const who = await signIn({ allergens: [] });
@@ -1516,13 +1530,16 @@ describe("a swap happens whole or not at all (DEF-10, DEF-05)", () => {
     expect(await cartOf(who)).toEqual([`${DOSA} x1`]);
   });
 
-  it("asks before a swap that would end an allergy rule for this order", async () => {
+  it("never drops an allergy for this order to let a swap through", async () => {
     const who = await withDosa();
     await send(who, "no dairy for this order");
     const model = calling(clear, add(CUSTARD));
     const reply = await send(who, "replace my cart with fruit custard", { model });
-    expect(reply.text).toContain("stop avoiding dairy");
+    expect(reply.outputs.at(-1)).toMatchObject({ code: "ALLERGEN_CONFLICT" });
+    expect(reply.text).toContain("Nothing was removed");
+    await send(who, "yes");
     expect(await cartOf(who)).toEqual([`${DOSA} x1`]);
+    expect(unwrap(await getCart(engine(who))).order_allergens).toEqual(["dairy"]);
   });
 
   it("offers a vague replacement with its removal, as one", async () => {
@@ -1641,6 +1658,57 @@ describe("a preview asked for with a change (DEF-08)", () => {
     expect(reply.outputs.map((output) => output.code)).toContain("CONFIRM_FIRST");
     expect(reply.text).toContain("Place this order from Chaat Hub 1: 1 × Idli Sambar");
     expect(await holdings(who)).toEqual({ cart: [`${IDLI} x1`], orders: [] });
+  });
+
+  const NO_ORDER = "swap my dosa for idli sambar, show preview, don't place the order";
+
+  it("shows it with no question when the request says not to order", async () => {
+    const { who, reply } = await offered(NO_ORDER);
+    expect(reply.text).toContain("Preview from Chaat Hub 1: 1 × Idli Sambar, ₹286");
+    expect(reply.text).toContain("I haven't placed any order.");
+    expect(reply.text).not.toContain("Reply yes");
+    await send(who, "yes");
+    expect(await holdings(who)).toEqual({ cart: [`${IDLI} x1`], orders: [] });
+  });
+
+  it("keeps that wish when the change has to be asked about first", async () => {
+    const { who, reply } = await offered(`maybe ${NO_ORDER}`);
+    expect(reply.text).toContain("Reply yes, and I'll show the preview.");
+    const done = await send(who, "yes");
+    expect(done.text).toContain("Preview from Chaat Hub 1: 1 × Idli Sambar");
+    expect(done.text).not.toContain("Place this order");
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toEqual([]);
+  });
+
+  it("asks again when the later yes speaks of ordering", async () => {
+    const { who } = await offered(`maybe ${NO_ORDER}`);
+    const done = await send(who, "yes, place it");
+    expect(done.text).toContain("Place this order");
+    expect((await holdings(who)).orders).toEqual([]);
+  });
+
+  it("asks nothing of a preview the model makes when told not to order", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const reply = await send(who, "show me the preview but don't place the order", {
+      model: calling(["preview_order", {}]),
+    });
+    expect(reply.text).toContain("Preview from Chaat Hub 1: 1 × Mysore Masala Dosa");
+    expect(reply.text).not.toContain("Place this order");
+    await send(who, "yes");
+    expect((await holdings(who)).orders).toEqual([]);
+  });
+
+  it("voids an earlier preview when one is refused for a change still waiting (P6)", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const { confirmation_id } = unwrap(await previewOrder(engine(who)));
+    const model = calling(["add_to_cart", { dish_id: IDLI }], ["preview_order", {}]);
+    const reply = await send(who, "hmm", { model });
+    expect(reply.outputs.map((output) => output.code)).toContain("CONFIRM_FIRST");
+    const placed = await placeOrder(engine(who), { confirmation_id });
+    expect(placed).toMatchObject({ code: "CONFIRMATION_EXPIRED" });
   });
 
   it("shows one, offering no order, when the yes asks for it without ordering", async () => {

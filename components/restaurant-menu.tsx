@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { CartView } from "@/lib/commerce/cart";
 import type { DishView, MenuData } from "@/lib/commerce/search";
 import { api, ApiError, messageOf } from "@/lib/web/api";
-import { allergenLabel, rupees } from "@/lib/web/format";
+import { allergenLabel, cartProblem, rupees, type CartProblem } from "@/lib/web/format";
 import { useLive } from "@/lib/web/use-live";
 import { CartPanel } from "./cart-panel";
 
@@ -33,9 +33,12 @@ export function RestaurantMenu({ id }: { id: string }) {
   });
   const cart = useLive<CartView>("/api/cart");
   const [adding, setAdding] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  const [kept, setProblem] = useState<CartProblem>();
   /** Set when the cart holds another restaurant's dishes. */
   const [swap, setSwap] = useState<DishView>();
+
+  const problem = cartProblem(kept, cart.data?.version, adding);
+  if (problem !== kept) setProblem(problem);
 
   async function add(dish: DishView, replaceCart = false) {
     setAdding(true);
@@ -47,7 +50,7 @@ export function RestaurantMenu({ id }: { id: string }) {
       await api("/api/cart/items", { method: "POST", body });
     } catch (error) {
       if (error instanceof ApiError && error.code === "DIFFERENT_RESTAURANT") setSwap(dish);
-      setProblem(messageOf(error));
+      setProblem({ text: messageOf(error) });
     } finally {
       await cart.refresh();
       setAdding(false);
@@ -89,7 +92,7 @@ export function RestaurantMenu({ id }: { id: string }) {
         )}
         {problem && (
           <div role="alert" className="problem">
-            {problem}
+            {problem.text}
             {swap && (
               <button className="btn-primary mt-2 block" onClick={() => void add(swap, true)}>
                 Clear cart and add {swap.name}
