@@ -2,7 +2,7 @@
 
 Order food in six Indian cities by chatting on the web, or from any MCP client. Built for India AI Open, Round 2, AI Engineer (Build).
 
-**Live deployment:** `[DEPLOYED_URL]`
+**Live deployment:** https://twiggy-beryl.vercel.app
 
 Three parts share one commerce engine:
 
@@ -21,7 +21,7 @@ The commands below are for a bash shell.
 `POST /api/eval/token` creates a fresh user from a JSON profile and returns a bearer token for `/mcp`.
 
 ```bash
-BASE=https://[DEPLOYED_URL]
+BASE=https://twiggy-beryl.vercel.app
 
 curl -s -X POST "$BASE/api/eval/token" \
   -H "Content-Type: application/json" \
@@ -42,18 +42,18 @@ A token lasts 7 days. The endpoint allows 60 requests per hour per IP.
 
 ### 2. Connect an MCP client
 
-Every client needs two things: the URL `https://[DEPLOYED_URL]/mcp` and the header `Authorization: Bearer <token>`.
+Every client needs two things: the URL `https://twiggy-beryl.vercel.app/mcp` and the header `Authorization: Bearer <token>`.
 
 **Claude Code**
 
 ```text
-claude mcp add --transport http twiggy https://[DEPLOYED_URL]/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http twiggy https://twiggy-beryl.vercel.app/mcp --header "Authorization: Bearer <token>"
 ```
 
 **MCP Inspector (command line)**
 
 ```text
-npx @modelcontextprotocol/inspector --cli --transport http --server-url https://[DEPLOYED_URL]/mcp --header "Authorization: Bearer <token>" --method tools/list
+npx @modelcontextprotocol/inspector --cli --transport http --server-url https://twiggy-beryl.vercel.app/mcp --header "Authorization: Bearer <token>" --method tools/list
 ```
 
 **Claude Desktop**, through [mcp-remote](https://github.com/geelen/mcp-remote), in `claude_desktop_config.json`. The header is written this way because of a Windows bug with spaces in `args`.
@@ -63,7 +63,7 @@ npx @modelcontextprotocol/inspector --cli --transport http --server-url https://
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["mcp-remote", "https://[DEPLOYED_URL]/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "args": ["mcp-remote", "https://twiggy-beryl.vercel.app/mcp", "--header", "Authorization:${AUTH_HEADER}"],
       "env": { "AUTH_HEADER": "Bearer <token>" }
     }
   }
