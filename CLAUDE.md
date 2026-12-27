@@ -36,7 +36,7 @@ Read [docs/SPEC.md](docs/SPEC.md) before any task. Log each finished sub-step in
 - Genie uses the same tools as MCP, through the shared tool layer.
 - Hard Zero-Action Genie guard.
 - English is core. Hinglish/Hindi is bonus. Voice is strictly after core.
-- Clean 6-route UI with an always-visible 1-line Safety Strip.
+- Clean 6-route UI with an always-visible Safety Strip: one line where it fits, wrapping on a narrow screen.
 - 6-bucket tests, HCS, Vercel/Neon safeguards.
 
 ## Writing style

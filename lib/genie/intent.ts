@@ -812,6 +812,61 @@ function removedByName(tokens: string[], mentions: Mention[]): Mention[] {
   return found;
 }
 
+/** LIFT_ALL, ending on its noun. */
+const LIFT_ALL_END = new RegExp(`${LIFT_ALL.source}$`);
+const LIFTED_NOUN = /^(?:allergy|allergies|restriction|restrictions|exclusion|exclusions)$/;
+/** What ties a food to the noun: "the allergy to peanut". */
+const OF_WHAT = new Set(["to", "for", "of", "on", "against"]);
+const POINTS = new Set([
+  ...["the", "a", "an", "any", "all", "only", "this", "that", "my", "his", "her", "their"],
+  ...["our", "your"],
+]);
+/** What may stand there and name no food: "for this order", "for now". */
+const NOT_NAMED = new Set([
+  ...NOT_ONE_FOOD,
+  ...["me", "us", "him", "everyone", "now", "today", "tonight", "good", "rest", "time"],
+  ...["meal", "lunch", "dinner", "breakfast", "cart", "basket"],
+]);
+/** What may follow a further food in the list. "" is the end of the sentence. */
+const GOES_ON = new Set(["", ",", "and", "or", "nor", "but", "please", "too", "for", "from", "now"]);
+const LIST_JOINS = new Set([",", "and", "or", "nor"]);
+
+/**
+ * The foods named after the noun in "remove the allergy to peanut", which lifts those and no
+ * others. Empty if it names none, as in "remove the restrictions for this order".
+ */
+function removedAfterNoun(tokens: string[], mentions: Mention[]): Mention[] {
+  const noun = tokens.findIndex(
+    (word, i) =>
+      LIFTED_NOUN.test(word) &&
+      !LIFTED_NOUN.test(tokens[i + 1] ?? "") &&
+      LIFT_ALL_END.test(tokens.slice(Math.max(0, i - 8), i + 1).join(" ")),
+  );
+  if (noun < 0) return [];
+  const tied = OF_WHAT.has(tokens[noun + 1]);
+  const found: Mention[] = [];
+  for (let i = noun + (tied ? 2 : 1); i < tokens.length; ) {
+    while (POINTS.has(tokens[i])) i += 1;
+    const word = tokens[i];
+    if (word === undefined || word === ",") break;
+    const mention = mentions.find(({ start }) => start === i);
+    const named = UNTRACKED.get(word);
+    // After "to" or "for", a word the catalog doesn't know still counts as a name, so that a
+    // removal that isn't understood lifts too little rather than everything.
+    const guess = tied && (found.length === 0 || i === tokens.length - 1) && !NOT_NAMED.has(word);
+    const food =
+      (mention && (tied || !mention.hindi) ? mention : null) ??
+      (named || guess ? { start: i, end: i + 1, allergens: [named ?? word], hindi: false } : null);
+    // "Peanut, dairy stays" is not a list of two.
+    if (!food || (found.length > 0 && !GOES_ON.has(tokens[food.end] ?? ""))) break;
+    found.push(food);
+    i = food.end;
+    if (!LIST_JOINS.has(tokens[i])) break;
+    while (LIST_JOINS.has(tokens[i])) i += 1;
+  }
+  return found;
+}
+
 export interface Allergies {
   add: string[];
   lift: string[] | "all";
@@ -839,19 +894,21 @@ export function readAllergies(
     const lifting = new Set<number>();
 
     const said = words(sentence).join(" ");
-    const removed = asked ? [] : removedByName(tokens, mentions);
+    /** "Do not remove..." lifts nothing. */
+    const forbidden = () =>
+      NOT_LIFTING.test(said) || clausesOf(sentence).some((clause) => clause.includes("dont"));
+    const removed = asked
+      ? []
+      : [
+          ...removedByName(tokens, mentions),
+          ...(forbidden() ? [] : removedAfterNoun(tokens, mentions)),
+        ];
     const liftsAll = removed.length > 0 ? null : said.match(LIFT_ALL);
     const negated = (end: number) =>
       tokens.slice(Math.max(0, end - 6), end).some((word) => NEGATORS.has(word) && word !== "no");
 
     if (!asked) {
-      if (
-        liftsAll &&
-        !NOT_LIFTING.test(said) &&
-        !clausesOf(sentence).some((clause) => clause.includes("dont"))
-      ) {
-        liftAll = true;
-      }
+      if (liftsAll && !forbidden()) liftAll = true;
       mentions.forEach(({ start, end, allergens, hindi }, i) => {
         const before = tokens.slice(0, start).join(" ");
         const after = tokens.slice(end).join(" ");

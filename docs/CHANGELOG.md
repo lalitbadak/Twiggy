@@ -13,6 +13,7 @@
 - The Safety Strip stays on one line where it fits and wraps where it doesn't, instead of scrolling sideways. This replaces the one-line rule (P33), as approved.
 - A Hinglish removal that names a food lifts only that food. `moongfali ki allergy hata do` used to lift every allergy for the order and keep peanut. `allergy hata do`, naming no food, still lifts all. One existing test expected the old reading for two foods and was changed.
 - `docs/SPEC.md` records that the strip may wrap and that words such as `saved` are never allergens.
+- Follow-up: `remove the allergy to peanut` lifts only peanut, not every exclusion for the order, and `CLAUDE.md` and P6 in `docs/SPEC.md` are up to date (1245 tests and `build` passed).
 - The model is told that Jain friendly says nothing about dairy, and that it has no tool that changes a restriction. Not checked against a live model.
 - The duplicate and count report did not reproduce, and account isolation already held. Only a duplicate-signup test was added for it.
 - Added 38 tests. One browser test gained a 345 px strip check and another two rating checks.

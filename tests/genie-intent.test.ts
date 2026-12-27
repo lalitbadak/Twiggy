@@ -978,3 +978,37 @@ describe("a Hinglish removal lifts only what it names", () => {
     (message) => expect(readAllergies(message)).toEqual({ add: [], lift: "all" }),
   );
 });
+
+describe("an English removal that names the food after the noun", () => {
+  it.each<[string, string[]]>([
+    ["remove the allergy to peanut", ["peanut"]],
+    ["can you remove my allergy to peanuts?", ["peanut"]],
+    ["clear the allergy for peanuts and soy", ["peanut", "soy"]],
+    ["remove the restriction on sesame", ["sesame"]],
+    ["delete the allergy to kiwi", ["kiwi"]],
+    ["remove the allergy peanut", ["peanut"]],
+    ["remove the allergy to peanut and add a dosa", ["peanut"]],
+    ["remove the allergy to peanut and keep dairy", ["peanut"]],
+  ])("%j", (message, lift) => expect(readAllergies(message)).toEqual({ add: [], lift }));
+
+  it.each([
+    "remove the allergy to peanut, dairy stays",
+    "remove the allergy to peanut, i am allergic to dairy",
+  ])("%j keeps dairy", (message) =>
+    expect(readAllergies(message)).toEqual({ add: ["dairy"], lift: ["peanut"] }),
+  );
+
+  it.each([
+    "remove the allergy",
+    "remove the restrictions for this order",
+    "remove the allergy restrictions for now",
+    "remove the allergy for my friend",
+  ])("%j names no food, so it lifts every one", (message) =>
+    expect(readAllergies(message)).toEqual({ add: [], lift: "all" }),
+  );
+
+  it("lifts nothing when told not to", () => {
+    const read = readAllergies("do not remove the allergy to peanut");
+    expect(read).toEqual({ add: ["peanut"], lift: [] });
+  });
+});

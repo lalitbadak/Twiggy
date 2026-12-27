@@ -2167,13 +2167,16 @@ describe("allergy changes the app reports truthfully (V2 QA)", () => {
     expect(reply.text).toContain("Your saved profile avoids peanut");
   });
 
-  it("lifts only the allergy a Hinglish removal names", async () => {
-    const who = await signIn({ allergens: [] });
-    await send(who, FRIEND);
-    await send(who, "no peanuts for this order");
-    await send(who, "moongfali ki allergy hata do");
-    expect(await orderOnly(who)).toEqual(["dairy"]);
-  });
+  it.each(["moongfali ki allergy hata do", "remove the allergy to peanut"])(
+    "lifts only the allergy named by %j",
+    async (message) => {
+      const who = await signIn({ allergens: [] });
+      await send(who, FRIEND);
+      await send(who, "no peanuts for this order");
+      await send(who, message);
+      expect(await orderOnly(who)).toEqual(["dairy"]);
+    },
+  );
 
   it("says why a change was refused when the model says nothing or fails (F07)", async () => {
     const who = await signIn({ allergens: ["peanut"] });

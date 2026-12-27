@@ -159,7 +159,7 @@ From the CSV files and `intents.json`.
 | P3 | Block orders on `is_open: false`. Opening-hours enforcement sits behind a flag, off by default, in India time. |
 | P4 | When nothing matches, say so. Never substitute silently or cross cities. Evals report these intents separately. |
 | P5 | Tool output omits restaurant descriptions. No tool accepts a typed address. |
-| P6 | The server binds the confirmation id to user, cart, total and address. It expires, is single-use and is voided by any cart change or any later preview attempt, refused ones included. Above ₹2,000 a second explicit flag is required. |
+| P6 | The server binds the confirmation id to user, cart, total and address. It expires, is single-use and is voided by any cart change or any later preview attempt, refused ones included. A change to the profile's diet, allergens, city or address voids it too. Above ₹2,000 a second explicit flag is required. |
 | P7 | A budget stated in the request is a hard cap. The profile budget is a default the user can knowingly exceed. No delivery fee or tax. |
 | P8 | Approved with caution, see below. |
 | P9 | Fixed allergen list with synonyms ("nuts" = `peanut` + `tree_nut`). Ask on an unknown allergen. Act on dish ids. "Spicy" = `spice_level` 3 or higher. |
