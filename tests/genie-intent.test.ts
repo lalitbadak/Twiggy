@@ -862,3 +862,65 @@ describe("every allergen in an English list", () => {
     },
   );
 });
+
+describe("a dish removed by someone with an allergy", () => {
+  it.each([
+    "sesame allergy, remove the paneer",
+    "sesame allergy remove the paneer",
+    "remove the paneer I have a sesame allergy",
+    "remove the paneer because of my sesame allergy",
+    "drop the idli im allergic to sesame",
+  ])("still records sesame: %j", (message) => {
+    expect(readAllergies(message)).toEqual({ add: ["sesame"], lift: [] });
+  });
+
+  it("lifts when the verb acts on the allergy", () => {
+    expect(readAllergies("remove my sesame allergy")).toEqual({ add: [], lift: ["sesame"] });
+    expect(readAllergies("remove the sesame restriction")).toEqual({ add: [], lift: ["sesame"] });
+  });
+
+  it.each([
+    "sesame allergy remove karo",
+    "forget about my sesame allergy",
+    "remove sesame from my allergies",
+  ])("adds nothing to %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+
+  it.each(["remove the ", "allergy remove do ", "sesame allergy remove "])(
+    "reads the longest message the chat takes quickly: %j",
+    (unit) => {
+      const message = unit.repeat(MAX_MESSAGE).slice(0, MAX_MESSAGE);
+      const started = performance.now();
+      expect(() => readAllergies(message)).not.toThrow();
+      expect(performance.now() - started).toBeLessThan(1_000);
+    },
+  );
+});
+
+describe("one English allergy named alone", () => {
+  it.each([
+    ["no sesame", "sesame"],
+    ["no mustard", "mustard"],
+    ["no celery", "celery"],
+    ["no sesame please", "sesame"],
+    ["hold the mustard", "mustard"],
+    ["sesame free", "sesame"],
+  ])("records %j", (message, allergen) => {
+    expect(readAllergies(message)).toEqual({ add: [allergen], lift: [] });
+  });
+
+  it.each([
+    "no problem with sesame",
+    "sesame is not a problem",
+    "im not allergic to sesame",
+    "I love sesame chicken",
+    "no, sesame chicken please",
+    "show me dishes without sesame",
+    "do you have sesame chikki?",
+    "bina til",
+    "til",
+  ])("records nothing for %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+});

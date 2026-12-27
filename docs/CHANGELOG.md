@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-27: voice, and two allergy gaps
+
+- A no-data allergy is kept when the same message removes a dish. `sesame allergy, remove the paneer` recorded nothing. A message now lifts only when the lifting word acts on the allergy.
+- `no sesame`, `no mustard` and `no celery` on their own are recorded, as `no sesame or peanuts` already was.
+- Added voice in `lib/voice/`, using the browser's Web Speech API: a mic that only fills the message box, and replies read aloud, off by default, with a Stop voice button. No package, server or key is involved.
+- Reading aloud and listening never overlap. Only replies that arrive after voice is turned on are read, and a stopped, lost or failed one is not.
+- The mic and the voice also stop on `pagehide`, since a reload or a full page load runs no React cleanup.
+- A `network` error from speech recognition now says so under the box, and the mic goes back to idle.
+- Returning to a tab redraws the Safety Strip and the other server-rendered parts (`components/session-refresh.tsx`). The server is asked first, because a refresh that can't reach it reloads the page and loses the chat. A new user ID already started an empty chat.
+- `prompt.ts`, `chat.ts`, `time.ts`, REST, `/mcp`, `docs/SPEC.md` and `docs/eval-results.json` are unchanged.
+- Added 88 tests. The 1,103 earlier tests pass unchanged.
+- `typecheck`, `lint`, `test` (1191 passed) and `build` passed. The controls were run in Chromium at 360 px and 1280 px with stubbed endpoints and simulated speech objects, and the tab refresh with a stubbed endpoint and router. No real model, microphone or voice was used.
+- Committed and pushed.
+
 ## 2026-12-27: allergy lists and time of day
 
 - English allergy lists record every allergen too. `peanut and sesame allergy` kept only sesame, `sesame and peanut allergy` only peanut, and `no sesame or peanuts` nothing. `&`, `/` and "as well as" join a list.

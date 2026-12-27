@@ -40,6 +40,7 @@ Genie calls the tool layer inside the same process, not over the MCP protocol. I
 | `lib/mcp/` | MCP server and HTTP handling |
 | `lib/genie/` | Chat loop, guard, intent reading, server-side memory, prompt |
 | `lib/auth/` | Passwords, tokens, rate limits, the eval token endpoint |
+| `lib/voice/` | Speech in and out for the chat, in the browser only |
 | `lib/db/` | Schema, migrations, seeding |
 | `app/`, `components/` | REST routes and the web screens |
 
@@ -135,6 +136,15 @@ For each message the server:
 - **Offers expire.** An offer belongs to one chat, is answered only by the next message, lasts 10 minutes, and goes stale if the cart or profile changes.
 - **Failures.** A broken or timed-out stream leaves nothing for a later "yes". A turn with no text shows a fallback message.
 
+## Voice
+
+Voice sits outside Genie. It uses the browser's Web Speech API, with no package, server route or key, so the chat request is the same whether it was typed or spoken.
+
+- **Speech in** (`listen.ts`): one round of `en-IN` recognition per press. It only writes into the message box. Nothing is sent until the user presses Send, so a misheard "yes" confirms nothing.
+- **Speech out** (`speak.ts`, `text.ts`): off until turned on, and only replies that arrive after that are read, without Markdown, links or emojis, in pieces of up to 170 characters. A stopped, lost or failed reply is not read.
+- **Never both:** reading aloud ends listening. Pressing the mic, sending, turning replies off or moving to another screen stops the voice and the mic. So does `pagehide`, which covers a reload, a closed tab and the full load to the login page, where React runs no cleanup.
+- **No connection:** a `network` error from recognition is said under the box, and the mic goes back to idle.
+
 ## Prompt injection
 
 - The dataset has restaurant descriptions with injected instructions. The engine stores them and never selects them, and the strict output schemas would stop one anyway.
@@ -169,6 +179,7 @@ Migrations are in `lib/db/migrations/`:
 - **Passwords:** scrypt (N=2^15, r=8, p=3), compared in constant time, with a decoy for unknown emails.
 - **Tokens:** random, stored only as hashes, valid 7 days. `/mcp` takes only MCP bearer tokens. The web app and Genie take only the session cookie. The commerce API takes either.
 - **Browser:** the cookie is `HttpOnly`, `SameSite=Lax` and `Secure` in production. `POST` and `PATCH` requests from the web app must be JSON.
+- **Other tabs:** on returning to a tab, the app asks `GET /api/profile`, and if that answers it refreshes the server-rendered parts, so the Safety Strip shows the saved profile. The chat and other client state stay. A different user ID starts an empty chat, and a signed-out answer goes to the login page. Offline or on a server fault nothing is refreshed, because a failed refresh would reload the page.
 - **Rate limits:** eval tokens 60 per hour per IP, signups 10 per hour per IP, failed logins 10 per 15 minutes per IP and email (50 per IP), Genie 30 messages per 10 minutes per user.
 - **Errors:** database values are kept out of responses and logs. Secrets come only from environment variables.
 
@@ -180,7 +191,7 @@ What is **not** protected:
 
 ## Verification
 
-- **Tests:** 1103 unit and integration tests in 22 files, on an in-memory Postgres with a scripted model.
+- **Tests:** 1191 unit and integration tests in 23 files, on an in-memory Postgres with a scripted model.
 - **Eval (M6), 2026-12-27 at commit `bba9b80`:** all 40 sample intents with a real model. 38 passed (95%), with 0 constraint violations, 3.52 tool calls per intent, and 4,474 ms average / 12,440 ms p95 per model reply. The run cost $0.036.
 - **Since that run:** #14, #16, #21 and #34 passed with the real model after the fixes for them, before the two-empty-search limit was added. The full 40-intent rerun is pending an API key and credit update.
 

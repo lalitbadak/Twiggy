@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ChatProvider } from "@/components/chat-provider";
 import { Nav } from "@/components/nav";
 import { SafetyStrip } from "@/components/safety-strip";
+import { SessionRefresh } from "@/components/session-refresh";
 import { safetyText } from "@/lib/web/format";
 import { requireUser } from "@/lib/web/session";
 
@@ -10,6 +11,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const user = await requireUser();
   return (
     <ChatProvider key={user.id}>
+      <SessionRefresh />
       <div className="sticky top-0 z-10 border-b border-line bg-char/90 backdrop-blur">
         <SafetyStrip text={safetyText(user)} />
         <Nav />

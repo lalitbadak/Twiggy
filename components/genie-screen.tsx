@@ -8,6 +8,7 @@ import type { OrderView, PreviewData } from "@/lib/commerce/orders";
 import { fullLoad } from "@/lib/web/api";
 import { rupees } from "@/lib/web/format";
 import { useLive } from "@/lib/web/use-live";
+import { useVoice } from "@/lib/voice/use-voice";
 import { CartPanel } from "./cart-panel";
 import { useGenieChat } from "./chat-provider";
 import { ToolTrace, traceLine } from "./tool-trace";
@@ -198,6 +199,21 @@ export function Message({ message, writing }: { message: UIMessage; writing: boo
   );
 }
 
+const MicIcon = () => (
+  <svg
+    aria-hidden
+    viewBox="0 0 24 24"
+    className="size-5"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+  >
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+  </svg>
+);
+
 export function GenieScreen() {
   const { messages, sendMessage, stop, status, error, ending, dismiss } = useGenieChat();
   const cart = useLive<CartView>("/api/cart");
@@ -238,9 +254,26 @@ export function GenieScreen() {
     if (refusal.code === "UNAUTHORIZED") fullLoad("/login");
   }, [refusal.code]);
 
+  const last = messages.at(-1);
+  const voice = useVoice({
+    text,
+    setText,
+    longest: MAX_MESSAGE,
+    reply:
+      !busy && last?.role === "assistant"
+        ? {
+            id: last.id,
+            text: last.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+          }
+        : undefined,
+    failed: Boolean(error) || ending !== undefined,
+  });
+
   /** The one way a message leaves: the box and the starter both use it. */
   function ask(message: string) {
-    if (message && !busy) void sendMessage({ text: message });
+    if (!message || busy) return;
+    voice.quiet();
+    void sendMessage({ text: message });
   }
 
   function send(event: SubmitEvent) {
@@ -311,13 +344,27 @@ export function GenieScreen() {
           </div>
         )}
         <form onSubmit={send} className="mt-3 flex gap-2">
+          {voice.canListen && (
+            <button
+              type="button"
+              className={`${voice.listening ? "btn-primary" : "btn-ghost"} px-3`}
+              aria-label={voice.listening ? "Stop listening" : "Speak your message"}
+              disabled={busy}
+              onClick={voice.toggleMic}
+            >
+              <MicIcon />
+            </button>
+          )}
           <input
-            className="field"
+            className="field min-w-0 flex-1"
             aria-label="Message Genie"
             placeholder="Something spicy under ₹300…"
             maxLength={MAX_MESSAGE}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              voice.stopListening();
+              setText(event.target.value);
+            }}
           />
           {/* Keyed, so a click on Stop can't land on a submit button and send the next draft. */}
           {busy ? (
@@ -330,6 +377,23 @@ export function GenieScreen() {
             </button>
           )}
         </form>
+        {voice.hint && (
+          <p role="status" className="mt-2 text-xs text-muted">
+            {voice.hint}
+          </p>
+        )}
+        {voice.canSpeak && (
+          <div className="mt-2 flex justify-end gap-2">
+            <button type="button" className="btn-ghost text-xs" onClick={voice.toggleReplies}>
+              Voice replies: {voice.replies ? "on" : "off"}
+            </button>
+            {voice.speaking && (
+              <button type="button" className="btn-ghost text-xs" onClick={voice.stopSpeaking}>
+                Stop voice
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       <aside className="space-y-5">

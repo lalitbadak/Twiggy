@@ -8,7 +8,7 @@ Three parts share one commerce engine:
 
 - **Twiggy Commerce API:** search, menus, carts, orders and a timed order-status simulator, seeded with 120 restaurants and 3,000 dishes.
 - **Remote MCP server** at `/mcp`: Streamable HTTP with no sessions, one bearer token per user, 12 typed tools.
-- **Genie:** a web chat agent on the same tools, with streaming replies, a visible tool trace and a live cart. It takes Hinglish as well as English, and knows the time in India when asked what's good right now.
+- **Genie:** a web chat agent on the same tools, with streaming replies, a visible tool trace and a live cart. It takes Hinglish as well as English, and knows the time in India when asked what's good right now. You can speak a message and have replies read aloud.
 
 The rules that matter are enforced in code, not by the model: diet, allergens, city, closed restaurants, stated budgets, a confirmation before every order and a second one above ₹2,000. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -208,7 +208,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 1103 tests in 22 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 1191 tests in 23 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.
@@ -224,4 +224,5 @@ The end-to-end suite creates one temporary user and removes it. Genie's replies 
 - Dishes are tagged with seven allergens, and `fish` is matched by dish name. For any other word there is no data, and the user has to accept that before ordering.
 - English first. Hinglish approvals, budgets, allergies and two diet phrases are read in code. In Devanagari only allergy words and a plain yes are read, so an allergy is lifted in English or Roman letters. Hinglish replies depend on the model, and none of this is covered by the eval.
 - Time-of-day suggestions are guidance in the prompt: the server states the Indian time, and the model picks the dishes.
-- Not built: voice, group orders, preferences learned from past orders, pushed live tracking.
+- Voice is on the web only and uses the browser's own speech features. A control the browser can't support is not shown (Firefox has no speech recognition). Spoken words only fill the message box, and you press Send. Recognition is set to Indian English, and Chrome sends the audio to Google to do it. Leaving the screen stops the mic and the voice, and so does a reload or closing the tab (`pagehide`). It was checked with simulated speech objects, not a real microphone or voices.
+- Not built: group orders, preferences learned from past orders, pushed live tracking.

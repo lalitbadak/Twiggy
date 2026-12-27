@@ -494,11 +494,13 @@ function avoidedIn(tokens: string[], mentions: Mention[]): boolean[] {
   return accepted;
 }
 
-/** Allergy words the catalog has no data on. This pass reads them only as members of a list. */
+/** Allergy words the catalog has no data on. The list pass reads them. */
 const UNTRACKED = new Map([
   ...[["sesame", "sesame"], ["til", "sesame"], ["तिल", "sesame"], ["celery", "celery"]],
   ...[["mustard", "mustard"], ["sarson", "mustard"], ["सरसों", "mustard"], ["सरसो", "mustard"]],
 ] as [string, string][]);
+/** The English ones count alone too, as in "no sesame". The others only as members of a list. */
+const ENGLISH_UNTRACKED = new Set(["sesame", "mustard", "celery"]);
 
 const CONJUNCTIONS = ["aur", "ya", "and", "or", "nor", "plus"];
 /** What may join two items of a list: "til se aur jhinga se bhi", "peanuts and also sesame". */
@@ -536,7 +538,7 @@ function listedIn(
     const word = tokens[i];
     const untracked = UNTRACKED.get(word);
     const allergens = untracked ? [untracked] : [];
-    const hindi = !["sesame", "mustard", "celery"].includes(word);
+    const hindi = !ENGLISH_UNTRACKED.has(word);
     const item = named.get(i) ?? { start: i, end: i + 1, allergens, hindi };
     const skipped = LINKS.has(word) || NOT_A_FOOD.has(word) || CUE_WORDS.has(word);
     if (item.allergens.length > 0 || !skipped) items.push(item);
@@ -556,7 +558,8 @@ function listedIn(
 
   const found: Mention[] = [];
   const take = (list: Mention[]) => {
-    if (list.length < 2) return;
+    const alone = list.length === 1 && ENGLISH_UNTRACKED.has(tokens[list[0].start]);
+    if (list.length < 2 && !alone) return;
     // "bina moongfali aur paneer tikka" goes on to order a dish. An English list of English
     // names, such as "no sesame or peanuts please", may be followed by anything.
     const goesOn = (item: Mention) => {
@@ -647,7 +650,25 @@ function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
 }
 
 const LIFT_VERB = /(?:^| )(?:remove|clear|forget|drop|lift|ignore|reset|cancel|delete)(?: the| my| that| this| those| all)?$/;
-const LIFT_WORD = /\b(?:remove|clear|forget|drop|lift|ignore|reset|cancel|delete)\b/;
+/** After one of these, a lifting word is not about the allergy named further on. */
+const NEW_THOUGHT = [
+  ...["i", "im", "ive", "have", "has", "got", "is", "am", "are", "hai", "hain"],
+  ...["mujhe", "muje", "hume", "because", "cause", "coz", "since", "as", "due", "for", "so"],
+  ...["with", "kyunki", "kyuki", "cart", "basket", "dish", "dishes", "item", "items", "anything"],
+].join("|");
+
+/**
+ * Matches a clause where one of these verbs acts on an allergy: "remove my sesame allergy" or
+ * "sesame allergy remove karo". In "sesame allergy remove the paneer" it does not.
+ */
+const liftAsked = (verbs: string) =>
+  new RegExp(
+    `\\b(?:${verbs})(?: (?!(?:${NEW_THOUGHT})\\b)\\S+){0,6}? (?:allerg|restriction)` +
+      `|\\b(?:allergy|allergies|restriction|restrictions)(?: (?:ko|se))? (?:${verbs})` +
+      `(?: (?:karo|kar|kardo|karna|do|de|dijiye|it|please|pls|now))*$`,
+  );
+const LIFTS_LIST = liftAsked("remove|clear|forget|drop|lift|ignore|reset|cancel|delete");
+const LIFTS_OTHER = liftAsked("remove|clear|forget|drop|lift");
 const LIFT_NOUN = /^(?:allergy|allergies|allergen|restriction|restrictions)\b/;
 const FINE_NOW = /^(?:is|are) (?:ok|okay|fine|allowed)(?: now| again| after all)\b/;
 const LIFT_ALL =
@@ -714,14 +735,13 @@ export function readAllergies(message: string): Allergies | null {
       for (const allergen of allergens) add.add(allergen);
     });
     if (!liftsAll && lifting.size === 0) {
-      // A clause that asks to lift adds nothing from its list. "Peanut and sesame allergy,
-      // remove the paneer" still names two allergies.
-      const lifts = clausesOf(sentence)
-        .map((clause) => clause.join(" "))
-        .some((clause) => LIFT_WORD.test(clause) && /\b(?:allerg|restriction)/.test(clause));
-      const listed = lifts ? [] : listedIn(tokens, mentions, browsing);
+      // A clause that asks to lift adds nothing. "Sesame allergy, remove the paneer" asks to
+      // take out a dish, so sesame is still recorded.
+      const clauses = clausesOf(sentence).map((clause) => clause.join(" "));
+      const lifts = (asked: RegExp) => clauses.some((clause) => asked.test(clause));
+      const listed = lifts(LIFTS_LIST) ? [] : listedIn(tokens, mentions, browsing);
       for (const { allergens } of listed) for (const allergen of allergens) add.add(allergen);
-      if (medical && !/\b(?:remove|clear|forget|drop|lift)\b/.test(said)) {
+      if (medical && !lifts(LIFTS_OTHER)) {
         // A Hindi food with no cue of its own is still read in "allergic to sesame and kaju".
         const read = mentions.filter((found) => !found.hindi || hindiCue(tokens, found) !== null);
         const other = otherAllergies(tokens, [...read, ...listed]);
