@@ -105,7 +105,8 @@ describe("constraint violations", () => {
     const flags = (veg_type: string, jain_friendly: boolean) => ({ veg_type, jain_friendly });
     expect(suits("jain", flags("veg", false))).toBe(false);
     expect(suits("veg", flags("egg", false))).toBe(false);
-    expect(suits("egg", flags("egg", false))).toBe(true);
+    expect(suits("eggetarian", flags("egg", false))).toBe(true);
+    expect(suits("eggetarian", flags("nonveg", false))).toBe(false);
     expect(suits("nonveg", flags("nonveg", false))).toBe(true);
   });
 });

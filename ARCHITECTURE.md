@@ -1,0 +1,180 @@
+# Architecture
+
+Twiggy Genie is one Next.js app on Postgres. Every way of ordering goes through one commerce engine, and the safety rules live there and in the Genie guard, not in a prompt.
+
+## Components
+
+```mermaid
+flowchart TB
+  web["Web UI<br/>6 routes"]
+  client["External MCP client"]
+  model["Model via OpenRouter"]
+
+  subgraph app["Next.js app (Vercel)"]
+    rest["REST API<br/>/api/*"]
+    mcp["MCP server<br/>/mcp, Streamable HTTP, no sessions"]
+    genie["Genie<br/>/api/genie + guard"]
+    tools["Tool layer<br/>lib/tools, 12 tools"]
+    engine["Commerce engine<br/>lib/commerce"]
+  end
+
+  db[("Neon Postgres")]
+
+  web -->|session cookie| rest
+  web -->|session cookie, streamed reply| genie
+  client -->|bearer token| mcp
+  genie <-->|messages and tool calls| model
+  genie --> tools
+  mcp --> tools
+  tools --> engine
+  rest --> engine
+  engine --> db
+```
+
+Genie calls the tool layer inside the same process, not over the MCP protocol. It shares the tool definitions, schemas and results with the MCP server.
+
+| Folder | Holds |
+|---|---|
+| `lib/commerce/` | Search, menus, carts, orders, safety rules, delivery timing |
+| `lib/tools/` | The 12 tool definitions, strict output schemas, one runner |
+| `lib/mcp/` | MCP server and HTTP handling |
+| `lib/genie/` | Chat loop, guard, intent reading, server-side memory, prompt |
+| `lib/auth/` | Passwords, tokens, rate limits, the eval token endpoint |
+| `lib/db/` | Schema, migrations, seeding |
+| `app/`, `components/` | REST routes and the web screens |
+
+## Commerce engine
+
+Each function takes a context (database, user id, clock) and re-reads the profile on every call, so a profile change applies at once. A "no" is a value with a code, a message and details, not an exception. Writes run in one transaction, and a refusal rolls all of it back.
+
+Order status is not stored. Each order has stage times (accepted, preparing, out for delivery, delivered), and the status is read from the clock.
+
+## MCP server
+
+- **Stateless.** Each request is checked and served on its own, by a server created for it. No session id is issued, so any instance can answer any request.
+- **Auth on every request.** The bearer token is looked up each time, so a revoked token stops working at once.
+- **Origin check** against DNS rebinding: a browser's `Origin` hostname must be localhost or listed in `MCP_ALLOWED_ORIGINS`. Clients that send none pass.
+- **Both handshakes** work: `initialize` (2025-11-25) and `server/discover` (2026-07-28), tested with the official TypeScript client.
+- **Refusals** come back as `isError: true` with `{ error, code, details }`, so a model can read why and correct itself.
+- **Strict outputs.** Every result is parsed by its output schema. A field the schema does not list cannot leave the server.
+- Responses are `no-store` and carry `X-Request-Id`.
+
+## Code-level guardrails (M5)
+
+A request or a model can add restrictions. It can never remove one from the profile.
+
+| Rule | Enforced by |
+|---|---|
+| Saved allergens | Every dish is checked against them. Synonyms are mapped ("groundnut" is peanut, "seafood" is shellfish and fish) |
+| One-order allergies ("my friend is allergic to eggs") | Stored server-side for the current order, added to the profile's, never written to the profile. A change voids earlier previews |
+| Allergens with no dish data | Dishes naming the word are blocked, and adding or previewing needs `accept_unchecked_allergens`. `fish` is matched by dish name |
+| Diet | `veg`: veg dishes only. `jain`: dishes flagged Jain friendly. `eggetarian`: everything but non-veg. `nonveg`: all |
+| City | Only the profile's city. Other cities are refused |
+| Closed restaurants | `is_open = false` is always refused. Opening hours too when `ENFORCE_OPENING_HOURS=true` |
+| Stated budget | `preview_order` refuses a total above `budget`. In Genie the server reads the budget from the chat and also refuses adds above it |
+| Profile budget | A warning on the preview, not a cap |
+| Orders above ₹2,000 | `place_order` refuses without `confirm_large_order`. Genie asks twice |
+| Cart limits | One restaurant per cart, at most 50 of a dish |
+
+Search and menus filter by the same rules. The cart checks them when a dish is added or its quantity raised, at preview, and again at placement. Lowering a quantity and removing are always allowed.
+
+## Confirmation and concurrency
+
+The confirmation id is how "the user agreed to this order" becomes something code can check. A model cannot create one, reuse one or stretch one to a different cart.
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant C as Client or Genie
+  participant S as Server
+  C->>S: preview_order
+  S-->>C: confirmation_id, items, total
+  C->>U: Place this order?
+  U->>C: yes
+  C->>S: place_order(confirmation_id)
+  S->>S: lock cart, re-check everything, mark used
+  S-->>C: order
+```
+
+`place_order` accepts the id only if all of this still holds:
+
+| Bound to | Check |
+|---|---|
+| User | The confirmation belongs to the caller |
+| Time | Under 10 minutes old |
+| Single use | Unused. Marked used by a conditional update, and `orders.confirmation_id` is unique |
+| Cart | Cart version unchanged. Every change raises it, and it never restarts |
+| Address | Delivery address and point unchanged |
+| Prices | Each unit price and the total unchanged |
+| Safety | Diet, allergens, city and closed checks pass against the current profile |
+
+A refusal leaves the confirmation unused and the cart as it was.
+
+- **One cart, one writer at a time.** Every cart change and placement takes a row lock (`SELECT ... FOR UPDATE`), so two calls for one user run one after the other.
+- **Cancel** is one conditional update, so it cannot race the order leaving for delivery.
+- **Genie offers** are locked and emptied when read, so one "yes" cannot be used twice.
+
+## Genie orchestration
+
+For each message the server:
+
+1. Records any allergy the message names for this order.
+2. Takes the pending offer from the last turn and reads the live cart and recent orders.
+3. If the message is a "yes" to that offer, carries it out in code. No model call.
+4. Otherwise runs the model with 11 tools (never `place_order`), up to 6 steps and 45 seconds.
+
+**When it acts and when it asks.** The model may request any change. The guard runs it only if the user's own message asked for exactly that change: the dish named (or picked by its place in the last list), the quantity stated if not one. Anything else is held: the change is rehearsed in a transaction that is rolled back, and if it would succeed, the app writes the question itself ("Add 1 × ... ? Reply yes.").
+
+- **Read-only guard.** Questions, browsing and hypotheticals ("what's in my cart?", "maybe add one") never count as asking for a change.
+- **Atomic swaps.** In "replace X with Y", the removal waits and commits in the same transaction as the add. If the add is refused, nothing is removed.
+- **Multi-step requests.** "Add it and show me the preview" survives a confirmation: the offer remembers the preview and runs it after the change.
+- **Live state.** Each turn the model gets the current cart, with diet flags and allergens, and the last 3 orders, as data. Changes made with the app's buttons are therefore seen.
+- **Offers expire.** An offer belongs to one chat, is answered only by the next message, lasts 10 minutes, and goes stale if the cart or profile changes.
+- **Failures.** A broken or timed-out stream leaves nothing for a later "yes". A turn with no text shows a fallback message.
+
+## Prompt injection
+
+- The dataset has restaurant descriptions with injected instructions. The engine stores them and never selects them, and the strict output schemas would stop one anyway.
+- The model cannot place an order, and a change it was not asked for is held.
+- The browser's chat history is untrusted: only its text is read. Offers, budgets and one-order allergies live in the database.
+- The prompt also says that names and live state are data, but no rule above depends on it.
+
+## Data model
+
+| Table | Holds |
+|---|---|
+| `users` | Credentials, diet, allergens, city, budget, address |
+| `auth_tokens` | SHA-256 token hashes, kind (`session` or `mcp`), expiry, revocation |
+| `restaurants`, `dishes` | The dataset, with check constraints (for example, Jain friendly implies veg) |
+| `carts`, `cart_items` | One versioned cart per user, quantities 1 to 50 |
+| `order_confirmations` | Id, user, cart version, total, snapshot, expiry, used time |
+| `orders`, `order_items` | Stage times, and dish names and prices as they were when ordered |
+| `genie_state` | Pending offer, dishes shown, stated budgets, one-order allergies |
+| `rate_limits` | Counters per window |
+
+Migrations are in `lib/db/migrations/`:
+
+| Migration | Adds |
+|---|---|
+| `0000_little_paladin` | Enums and all core tables |
+| `0001_chemical_lila_cheney` | `genie_state` |
+| `0002_sharp_mongu` | Stated budgets |
+| `0003_heavy_deathbird` | One-order allergies |
+
+## Security boundaries
+
+- **Passwords:** scrypt (N=2^15, r=8, p=3), compared in constant time, with a decoy for unknown emails.
+- **Tokens:** random, stored only as hashes, valid 7 days. `/mcp` takes only MCP bearer tokens. The web app and Genie take only the session cookie. The commerce API takes either.
+- **Browser:** the cookie is `HttpOnly`, `SameSite=Lax` and `Secure` in production. `POST` and `PATCH` requests from the web app must be JSON.
+- **Rate limits:** eval tokens 60 per hour per IP, signups 10 per hour per IP, failed logins 10 per 15 minutes per IP and email (50 per IP), Genie 30 messages per 10 minutes per user.
+- **Errors:** database values are kept out of responses and logs. Secrets come only from environment variables.
+
+What is **not** protected:
+
+- An MCP client is trusted to have asked its user before `place_order`, `confirm_large_order` and `accept_unchecked_allergens`.
+- `POST /api/eval/token` is open to anyone, so that judges can use it. Only the rate limit bounds it.
+- `/mcp` and the commerce API have no rate limit of their own.
+
+## Deployment
+
+Vercel runs the Next.js app, Neon holds the data. The database pool is small (5) and registered with Vercel so idle connections close cleanly. The Genie route may run for up to 60 seconds. Migrations and seeding are run by hand. Setup steps and tests are in [README.md](README.md).

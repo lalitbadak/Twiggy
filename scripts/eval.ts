@@ -119,7 +119,7 @@ export interface Facts {
 export function suits(diet: string, dish: Pick<DishFact, "veg_type" | "jain_friendly">) {
   if (diet === "jain") return dish.jain_friendly;
   if (diet === "veg") return dish.veg_type === "veg";
-  return diet === "egg" ? dish.veg_type !== "nonveg" : true;
+  return diet === "eggetarian" ? dish.veg_type !== "nonveg" : true;
 }
 
 export interface Held {

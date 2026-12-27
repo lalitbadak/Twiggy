@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-27: Step 5, fresh eval, README and ARCHITECTURE
+
+- Reran `npm run eval -- --limit 25` on `a25972c` with `deepseek/deepseek-v4-flash-0731`: 22 of 25 passed (88%); 19 of 21 satisfiable and 3 of 4 unsatisfiable. 0 constraint violations. 3.52 tool calls per intent. 4,794 ms average and 11,799 ms p95 per model reply. 293,635 input and 19,771 output tokens, about $0.021 estimated at list price, since one call reported no cost. `docs/eval-results.json` holds this run.
+- Added `README.md` and `ARCHITECTURE.md`.
+- The README's curl examples ran against the real route handlers on an in-memory PGlite. The configs for Claude Code, MCP Inspector and Claude Desktop follow their own docs and were not run.
+- Ran the migration command against Neon with secrets redacted: exit 0, all 4 already applied.
+- Fixed: `suits` in `scripts/eval.ts` checked `egg`, but the profile value is `eggetarian`, so the scorer would have accepted non-veg dishes for it. No intent uses it, so the results above are unchanged.
+- Added `.vitest/` to `.gitignore`.
+- `typecheck`, `lint` and `test` (798 passed) passed after the fix, and `build` passed before it. The end-to-end suite was not rerun, as no application code changed.
+- Committed, not pushed.
+
 ## 2026-12-27: Step 4, M6 eval, data grounding and Markdown
 
 - M6: `npm run eval -- --limit 25` (`scripts/eval.ts`) runs the sample intents through Genie and the OpenRouter model on an in-memory PGlite copy of the official dataset. It scores the cart, offers, previews and orders against the dataset's own flags. Order intents get scripted follow-ups up to the final "yes". Results are in `docs/eval-results.json`.
@@ -219,3 +230,6 @@
 | 2026-12-27 | #4, run 1 | Listed five dishes and asked which to add, instead of asking what was meant. | The prompt asks for top picks on a vague request, and the scorer accepted any question. | Scorer tightened. The agent is unchanged and asked properly in run 2. |
 | 2026-12-27 | #24, run 2 (passed) | Called the user "Arjun". The app holds no name. | The model made it up. | Prompt rule added. Not retested on the model. |
 | 2026-12-27 | #2, #7, #8 and others (passed) | "add the first one" needed an extra yes. | Not confirmed. Likely: the same dish name at two restaurants leaves it without a place in the list (`namedIn`, `lib/genie/guard.ts`). | Open. |
+| 2026-12-27 | #4, run 3 | Listed five dishes and asked which to add, instead of asking what was meant. | The prompt asks for top picks on a vague request and for a question on an ambiguous one (`lib/genie/prompt.ts`), so the model chooses. It asked properly in run 2. | Open. |
+| 2026-12-27 | #20, run 3 | Nine searches, then only "Let me try a couple more searches." | `MAX_STEPS` was reached. The fallback line covers only turns with no text. | Open. |
+| 2026-12-27 | #21, run 3 | The model call was cut off and the reply was empty. | Provider or network error (`AI_APICallError: terminated`). | Open. |

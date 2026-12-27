@@ -1,0 +1,216 @@
+# Twiggy Genie
+
+Order food in six Indian cities by chatting on the web, or from any MCP client. Built for India AI Open, Round 2, AI Engineer (Build).
+
+**Live deployment:** `[DEPLOYED_URL]`
+
+Three parts share one commerce engine:
+
+- **Twiggy Commerce API:** search, menus, carts, orders and a timed order-status simulator, seeded with 120 restaurants and 3,000 dishes.
+- **Remote MCP server** at `/mcp`: Streamable HTTP with no sessions, one bearer token per user, 12 typed tools.
+- **Genie:** a web chat agent on the same tools, with streaming replies, a visible tool trace and a live cart.
+
+The rules that matter are enforced in code, not by the model: diet, allergens, city, closed restaurants, stated budgets, a confirmation before every order and a second one above ₹2,000. See [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Judge quickstart
+
+The commands below are for a bash shell.
+
+### 1. Get a test token
+
+`POST /api/eval/token` creates a fresh user from a JSON profile and returns a bearer token for `/mcp`.
+
+```bash
+BASE=https://[DEPLOYED_URL]
+
+curl -s -X POST "$BASE/api/eval/token" \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+# {"token":"twg_..."}
+
+TOKEN=twg_PASTE_YOUR_TOKEN
+```
+
+| Field | Required | Values |
+|---|---|---|
+| `diet` | yes | `veg`, `jain`, `eggetarian`, `nonveg` |
+| `city` | yes | Bengaluru, Mumbai, Delhi, Hyderabad, Chennai or Pune ("Bangalore" and "Bombay" also work) |
+| `allergens` | no | For example `gluten`, `tree_nut`, `peanut`, `dairy`, `soy`, `egg`, `shellfish`, `fish`. Common synonyms are mapped |
+| `budget` | no | Whole rupees. A default that warns, not a cap |
+
+A token lasts 7 days. The endpoint allows 60 requests per hour per IP.
+
+### 2. Connect an MCP client
+
+Every client needs two things: the URL `https://[DEPLOYED_URL]/mcp` and the header `Authorization: Bearer <token>`.
+
+**Claude Code**
+
+```text
+claude mcp add --transport http twiggy https://[DEPLOYED_URL]/mcp --header "Authorization: Bearer <token>"
+```
+
+**MCP Inspector (command line)**
+
+```text
+npx @modelcontextprotocol/inspector --cli --transport http --server-url https://[DEPLOYED_URL]/mcp --header "Authorization: Bearer <token>" --method tools/list
+```
+
+**Claude Desktop**, through [mcp-remote](https://github.com/geelen/mcp-remote), in `claude_desktop_config.json`. The header is written this way because of a Windows bug with spaces in `args`.
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["mcp-remote", "https://[DEPLOYED_URL]/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer <token>" }
+    }
+  }
+}
+```
+
+These follow each tool's own documentation. The server has been tested with the official MCP TypeScript client, not yet with these three.
+
+### 3. Or order with curl
+
+Each request stands on its own, so no session id is needed. Replies come back as server-sent events, with the JSON on the `data:` line. The `add_to_cart` example uses a vegetarian, peanut-free dish in Bengaluru, matching the token above.
+
+```bash
+mcp() {
+  curl -s -X POST "$BASE/mcp" \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" \
+    -d "$1"
+  echo
+}
+
+mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
+mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_restaurants","arguments":{"query":"dosa","max_price":350}}}'
+mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_to_cart","arguments":{"dish_id":"D0001","quantity":1}}}'
+mcp '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"preview_order","arguments":{}}}'
+```
+
+`preview_order` returns a `confirmation_id`. It lasts 10 minutes, works once, and stops working if the cart changes.
+
+```bash
+mcp '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"place_order","arguments":{"confirmation_id":"PASTE_CONFIRMATION_ID"}}}'
+mcp '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"track_order","arguments":{}}}'
+```
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| `search_restaurants` | Restaurants and dishes in the user's city, filtered by the profile |
+| `get_menu` | One menu, with blocked dishes listed and explained |
+| `add_to_cart` | Add a dish. One restaurant per cart, at most 50 of a dish |
+| `view_cart` | Cart, total and delivery time |
+| `preview_order` | Check the cart and issue a `confirmation_id` |
+| `place_order` | Place a previewed order. Above ₹2,000 also needs `confirm_large_order` |
+| `track_order` | Status and timeline |
+| `cancel_order` | Cancel before the order is out for delivery |
+| `update_cart_item`, `remove_from_cart`, `clear_cart`, `get_profile` | Optional extensions |
+
+## Evaluation (M6)
+
+25 of the sample intents in `data/intents.json` (#1 to #25), run end to end through Genie and a real model. Full transcripts are in [docs/eval-results.json](docs/eval-results.json).
+
+Run on 2026-12-27 at commit `a25972c`:
+
+| Metric | Result |
+|---|---|
+| Model | `deepseek/deepseek-v4-flash-0731` through OpenRouter |
+| Task success | **22 of 25 (88%)** |
+| Satisfiable intents | 19 of 21 (90.5%) |
+| Intents the dataset cannot satisfy | 3 of 4 (75%) |
+| Constraint violations | **0** |
+| Average tool calls per intent | 3.52 |
+| Latency per model reply (35 replies) | average 4,794 ms, p95 11,799 ms |
+| Average time per intent | 6,719 ms |
+| Tokens (79 model calls) | 293,635 input (70,144 of them cached), 19,771 output |
+| Cost of the run | about $0.021, estimated at OpenRouter list price |
+
+**The three failures**
+
+- **#4, "something nice":** Genie listed dishes and asked which to add, instead of asking what the user wanted.
+- **#20, "a dessert under 150" in Mumbai:** there is no such dish. Genie searched nine times, reached its 6-step limit and ended on "Let me try a couple more searches."
+- **#21, "a vegetarian dinner without dairy under 350":** the connection to the model dropped mid-call. The user would have seen an error message.
+
+**Reproduce** (needs `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, no database):
+
+```bash
+npm run eval -- --limit 25
+```
+
+This overwrites `docs/eval-results.json`. Any limit from 1 to 40 works.
+
+**How it scores**
+
+- Each intent gets a new user with that profile, in an in-memory Postgres (PGlite) seeded from `data/`. The clock is fixed at 19:30 India time.
+- Order intents get a scripted user who may pick the first dish, ask for the preview and answer "yes". They pass only if a preview is reached and one order is placed after a yes.
+- Refusals, clarifying questions and unavailable dishes are judged on the first reply, and nothing may change.
+- Violations (allergen, diet, city, closed restaurant, budget, unconfirmed order) are checked against the dataset files, not the app's own filters.
+- Intents the dataset cannot satisfy are reported separately.
+
+**What these numbers do not show**
+
+- Results vary between runs. Two earlier runs the same day, on slightly older code, both scored 23 of 25 under the same scorer.
+- The scripted user is not a free conversation.
+- Refusals and "not available" replies are judged by keyword patterns.
+- Violations are not checked for dishes only mentioned in a reply's text.
+- The delivery-time wish in #1 is not scored.
+- The ₹2,000 second confirmation is never exercised: the one intent about it (#5) asks for biryani in Pune, which has none. Tests cover it.
+
+## Run locally
+
+You need Node 26 and a Postgres database (the project uses Neon).
+
+```bash
+npm install
+cp .env.example .env.local    # then fill it in
+node --env-file=.env.local node_modules/drizzle-kit/bin.cjs migrate
+npm run db:seed
+npm run dev                   # http://localhost:3000
+```
+
+| Variable | Needed | Purpose |
+|---|---|---|
+| `DATABASE_URL` | yes | Postgres connection string |
+| `OPENROUTER_API_KEY` | for Genie | Model access. Without it the API and MCP server still work |
+| `OPENROUTER_MODEL` | for Genie | A model that supports tool calling |
+| `MCP_ALLOWED_ORIGINS` | no | Extra `Origin` hostnames `/mcp` accepts, comma-separated. Clients that send no `Origin` are unaffected |
+| `ENFORCE_OPENING_HOURS` | no | `true` also refuses orders outside opening hours. Default `false` |
+| `SIM_SPEED` | no | Speeds up the order simulator for demos. Default `1` |
+
+Seeding again is safe: it updates the catalog in place.
+
+## Deploy (Vercel)
+
+1. Run the migration and seed commands above against the production database.
+2. Import the repository into Vercel. It builds as a standard Next.js app on Node 26.
+3. Set the variables above in the project settings.
+4. Check it with the token and `tools/list` calls in the quickstart.
+
+## Tests
+
+| Suite | Count | Command | Needs |
+|---|---|---|---|
+| Unit and integration (Vitest) | 798 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
+
+The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.
+
+## Limitations
+
+- No payments, refunds, delivery fees or taxes.
+- `/mcp` and the commerce API have no rate limit of their own.
+- Delivery goes to the centre of the city. The address is stored but not geocoded. Delivery time is preparation plus straight-line travel at an assumed 20 km/h.
+- Over MCP the server requires a valid `confirmation_id` from a preview, but it cannot verify that a person said yes. The same holds for `confirm_large_order`. In Genie the server itself asks.
+- Genie's guard reads words, not meaning, so it sometimes asks for an extra "yes", for example when two restaurants sell a dish with the same name.
+- What Genie says in its own words, such as describing an order's status, is guided by the prompt and not checked by code.
+- Dishes are tagged with seven allergens, and `fish` is matched by dish name. For any other word there is no data, and the user has to accept that before ordering.
+- English first. Hinglish approvals and budgets are read in code, Hinglish replies depend on the model, and neither is covered by the eval.
+- Not built: voice, group orders, preferences learned from past orders, pushed live tracking.
