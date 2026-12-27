@@ -191,7 +191,7 @@ npm run dev                   # http://localhost:3000
 | `DATABASE_URL` | yes | Postgres connection string |
 | `OPENROUTER_API_KEY` | for Genie | Model access. Without it the API and MCP server still work |
 | `OPENROUTER_MODEL` | for Genie | A model that supports tool calling |
-| `ELEVENLABS_API_KEY` | no | Natural voice replies. Without it the browser's own voice reads them |
+| `ELEVENLABS_API_KEY` | no | Voice input through Scribe and natural voice replies. The key needs the Speech to Text and Text to Speech permissions. Without it the browser's own recognition and voice are used |
 | `ELEVENLABS_VOICE_ID` | no | The id of another ElevenLabs voice. Not the key |
 | `MCP_ALLOWED_ORIGINS` | no | Extra `Origin` hostnames `/mcp` accepts, comma-separated. Clients that send no `Origin` are unaffected |
 | `ENFORCE_OPENING_HOURS` | no | `true` also refuses orders outside opening hours. Default `false` |
@@ -210,7 +210,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 1334 tests in 24 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 1424 tests in 26 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.
@@ -224,7 +224,7 @@ The end-to-end suite creates one temporary user and removes it. Genie's replies 
 - Genie's guard reads words, not meaning, so it sometimes asks for an extra "yes", for example when two restaurants sell a dish with the same name.
 - What Genie says in its own words, such as describing an order's status, is guided by the prompt and not checked by code.
 - Dishes are tagged with seven allergens, and `fish` is matched by dish name. For any other word there is no data, and the user has to accept that before ordering.
-- English first. Hinglish approvals, budgets, allergies and two diet phrases are read in code. In Devanagari only allergy words and a plain yes are read, so an allergy is lifted in English or Roman letters. Hinglish replies depend on the model, and none of this is covered by the eval.
+- English first. Hinglish approvals, budgets, allergies and two diet phrases are read in code. In Devanagari only allergy words (Hindi ones, and English ones as speech to text may write them) and a plain yes are read, so an allergy is lifted in English or Roman letters. Hinglish replies depend on the model, and none of this is covered by the eval.
 - Time-of-day suggestions are guidance in the prompt: the server states the Indian time, and the model picks the dishes.
-- Voice is on the web only. Speaking uses the browser's speech recognition, set to Indian English, and Chrome sends that audio to Google. A browser without it, such as Firefox, shows the mic disabled. Spoken words only fill the message box, and you press Send. With voice replies on, a reply's text goes through `POST /api/tts` to ElevenLabs (Flash v2.5): at most 350 characters, ids removed, 20 replies an hour per user. Past that, without a key, or if the call fails, the browser's own voice reads the reply. Leaving the screen stops the mic and the voice, and so does a reload or closing the tab (`pagehide`). It was tested with simulated speech objects and generated sound, not a real microphone or a live ElevenLabs call.
+- Voice is on the web only. Press the mic, speak, and press it again (30 seconds at most). The recording goes through `POST /api/stt` to ElevenLabs Scribe (`scribe_v2`), with no language named, so English and Hindi can be mixed: at most 3 MB, and 30 recordings an hour per user. Without a key, past that limit, or if ElevenLabs refuses or times out, that recording is dropped, the screen asks you to say it again, and the browser's own speech recognition takes over for a while. It is set to Indian English, and Chrome sends its audio to Google. A browser that cannot record uses it from the start, and one with neither shows the mic disabled. Spoken words only fill the message box, and you press Send. With voice replies on, a reply's text goes through `POST /api/tts` to ElevenLabs (Flash v2.5): at most 350 characters, ids removed, 20 replies an hour per user. Past that, without a key, or if the call fails, the browser's own voice reads the reply. Leaving the screen stops the mic and the voice, and so does a reload or closing the tab (`pagehide`). It was tested with stand-ins for ElevenLabs and for the browser's speech and recording, and with generated sound. No real microphone was used, and no live ElevenLabs call has succeeded in testing.
 - Not built: group orders, preferences learned from past orders, pushed live tracking.

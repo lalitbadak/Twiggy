@@ -692,6 +692,71 @@ describe("Devanagari allergies", () => {
   });
 });
 
+// Speech to text may write the English in a Hinglish sentence in Devanagari.
+describe("English words written in Devanagari", () => {
+  it.each<[string, string[]]>([
+    ["नो पीनट्स प्लीज", ["peanut"]],
+    ["विदाउट पीनट्स", ["peanut"]],
+    ["विथाउट डेयरी", ["dairy"]],
+    ["पीनट फ्री", ["peanut"]],
+    ["डेयरी फ्री कुछ दिखाओ", ["dairy"]],
+    ["नो डेयरी", ["dairy"]],
+    ["स्किप पीनट्स", ["peanut"]],
+    ["मुझे नट एलर्जी है", ["peanut", "tree_nut"]],
+    ["मुझे ट्री नट एलर्जी है", ["tree_nut"]],
+    ["शेलफिश एलर्जी है", ["shellfish"]],
+    ["मुझे शेलफ़िश से एलर्जी है", ["shellfish"]],
+    ["प्रॉन्स से एलर्जी है", ["shellfish"]],
+    ["सीफूड अलर्जी है", ["fish", "shellfish"]],
+    ["लैक्टोज इंटॉलरेंट हूँ", ["dairy"]],
+    ["नो मिल्क, नो एग्स", ["dairy", "egg"]],
+    ["आई एम अलर्जिक टू पीनट्स", ["peanut"]],
+    ["नो पीनट्स और डेयरी", ["dairy", "peanut"]],
+    ["पनीर टिक्का ऐड करो, नो कैशू", ["tree_nut"]],
+    ["no पीनट्स", ["peanut"]],
+  ])("records %j", (message, add) => {
+    const read = readAllergies(message);
+    expect(read?.add.toSorted()).toEqual(add);
+    expect(read?.lift).toEqual([]);
+  });
+
+  it.each([
+    "टू पनीर टिक्का ऐड करो",
+    "टू मिल्क शेक",
+    "एक फिश करी चाहिए",
+    "प्रॉन बिरयानी ऐड कर दो",
+    "वालनट ब्राउनी",
+    "नट क्रंच आइसक्रीम",
+    "क्रैब मसाला दिखाओ",
+    "फ्री डिलीवरी है क्या",
+    "पनीर टिक्का फ्री मिलेगा",
+    "नो प्रॉब्लम",
+    "नो स्पाइसी प्लीज",
+    "विदाउट अनियन",
+    "नो पनीर",
+    "नौ पनीर टिक्का",
+    "वेज बिरयानी और बटर नान",
+    "नो एलर्जी",
+    "मुझे कोई एलर्जी नहीं है",
+  ])("records nothing for %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+
+  it("does not read two of a dish as an allergy to it", () => {
+    expect(readAllergies("पीनट एलर्जी है, टू पनीर टिक्का ऐड करो")).toEqual({
+      add: ["peanut"],
+      lift: [],
+    });
+  });
+
+  it.each(["नो एलर्जी", "नो पीनट एलर्जी", "मूंगफली फ्री, नो प्रॉब्लम", "विदाउट रिस्ट्रिक्शन"])(
+    "lifts nothing in %j, even with something to lift",
+    (message) => {
+      expect(readAllergies(message, ["peanut", "dairy"])?.lift ?? []).toEqual([]);
+    },
+  );
+});
+
 describe("a diet asked for in Hinglish", () => {
   it.each([
     ["bina pyaaz lehsun", "jain"],

@@ -15,7 +15,7 @@ flowchart TB
     rest["REST API<br/>/api/*"]
     mcp["MCP server<br/>/mcp, Streamable HTTP, no sessions"]
     genie["Genie<br/>/api/genie + guard"]
-    voice["Voice proxy<br/>/api/tts"]
+    voice["Voice proxy<br/>/api/stt, /api/tts"]
     tools["Tool layer<br/>lib/tools, 12 tools"]
     engine["Commerce engine<br/>lib/commerce"]
   end
@@ -26,8 +26,8 @@ flowchart TB
   web -->|session cookie, streamed reply| genie
   client -->|bearer token| mcp
   genie <-->|messages and tool calls| model
-  web -->|session cookie, reply text| voice
-  voice -->|text in, MP3 out| eleven
+  web -->|session cookie, recording or reply text| voice
+  voice <-->|audio and text| eleven
   genie --> tools
   mcp --> tools
   tools --> engine
@@ -44,7 +44,7 @@ Genie calls the tool layer inside the same process, not over the MCP protocol. I
 | `lib/mcp/` | MCP server and HTTP handling |
 | `lib/genie/` | Chat loop, guard, intent reading, server-side memory, prompt |
 | `lib/auth/` | Passwords, tokens, rate limits, the eval token endpoint |
-| `lib/voice/` | Speech in and out for the chat, and the `/api/tts` handler |
+| `lib/voice/` | Speech in and out for the chat, and the `/api/stt` and `/api/tts` handlers |
 | `lib/db/` | Schema, migrations, seeding |
 | `app/`, `components/` | REST routes and the web screens |
 
@@ -145,11 +145,12 @@ For each message the server:
 
 Voice sits outside Genie. What is spoken becomes text in the message box, so the chat request is the same whether it was typed or spoken.
 
-- **Speech in** (`listen.ts`): the browser's recognition in `en-IN`, continuous, so a pause doesn't cut a sentence off. A round ends after 2.5 seconds of silence, or 8 with nothing said, and says why when it hears nothing. It only writes into the message box. Nothing is sent until the user presses Send, so a misheard "yes" confirms nothing.
+- **Speech in** (`record.ts`, `stt.ts`): press the mic, speak, press again. The browser records up to 30 seconds and posts the file to `/api/stt`, which takes a signed-in user only, accepts up to 3 MB and asks ElevenLabs `scribe_v2` for the words, with no language named, so a speaker can mix English and Hindi. A transcript in Urdu script is asked for once more as Hindi, because the app reads Latin and Devanagari letters. The key stays on the server, and the app does not store the recording. The words only go into the message box. Nothing is sent until the user presses Send, so a misheard "yes" confirms nothing.
+- **Browser recognition** (`listen.ts`): the fallback for speech in, and the only way in a browser that cannot record. It runs in `en-IN`, continuous, so a pause doesn't cut a sentence off. A round ends after 2.5 seconds of silence, or 8 with nothing said, and says why when it hears nothing. With no key, a refused, failed or slow transcription, or past 30 recordings an hour per user, that recording is dropped, the screen asks the user to say it again, and this takes over for five minutes, or until the hourly allowance returns.
 - **Speech out** (`player.ts`, `tts.ts`): off until turned on, and only replies that arrive after that are read. The browser posts the reply to `/api/tts`, which takes a signed-in user only, strips Markdown, links, emojis and ids, cuts at 350 characters and asks ElevenLabs `eleven_flash_v2_5` for MP3. The key stays on the server, and no audio is cached.
 - **Fallback** (`speak.ts`, `text.ts`): with no key, a failed or slow call, or past 20 replies an hour per user, the browser's own voice reads the whole reply, in pieces of up to 170 characters. A stopped, lost or failed reply is not read at all.
 - **Never both:** reading aloud ends listening. Pressing the mic, sending, turning replies off or moving to another screen stops the voice and the mic. So does `pagehide`, which covers a reload, a closed tab and the full load to the login page, where React runs no cleanup.
-- **No connection:** a `network` error from recognition is said under the box, and the mic goes back to idle.
+- **No connection:** a recording that cannot reach the server, or a `network` error from recognition, is said under the box, and the mic goes back to idle.
 
 ## Prompt injection
 
@@ -184,9 +185,9 @@ Migrations are in `lib/db/migrations/`:
 
 - **Passwords:** scrypt (N=2^15, r=8, p=3), compared in constant time, with a decoy for unknown emails.
 - **Tokens:** random, stored only as hashes, valid 7 days. `/mcp` takes only MCP bearer tokens. The web app and Genie take only the session cookie. The commerce API takes either.
-- **Browser:** the cookie is `HttpOnly`, `SameSite=Lax` and `Secure` in production. `POST` and `PATCH` requests from the web app must be JSON.
+- **Browser:** the cookie is `HttpOnly`, `SameSite=Lax` and `Secure` in production. `POST` and `PATCH` requests from the web app must be JSON, except the recording sent to `/api/stt`, a multipart form. `SameSite=Lax` keeps the cookie off such a post from another site.
 - **Other tabs:** on returning to a tab, the app asks `GET /api/profile`, and if that answers it refreshes the server-rendered parts, so the Safety Strip shows the saved profile. The chat and other client state stay. A different user ID starts an empty chat, and a signed-out answer goes to the login page. Offline or on a server fault nothing is refreshed, because a failed refresh would reload the page.
-- **Rate limits:** eval tokens 60 per hour per IP, signups 10 per hour per IP, failed logins 10 per 15 minutes per IP and email (50 per IP), Genie 30 messages per 10 minutes per user, natural voice 20 replies per hour per user.
+- **Rate limits:** eval tokens 60 per hour per IP, signups 10 per hour per IP, failed logins 10 per 15 minutes per IP and email (50 per IP), Genie 30 messages per 10 minutes per user, natural voice 20 replies per hour per user, voice input 30 recordings per hour per user.
 - **Errors:** database values are kept out of responses and logs. Secrets come only from environment variables.
 
 What is **not** protected:
@@ -197,7 +198,7 @@ What is **not** protected:
 
 ## Verification
 
-- **Tests:** 1334 unit and integration tests in 24 files, on an in-memory Postgres with a scripted model.
+- **Tests:** 1424 unit and integration tests in 26 files, on an in-memory Postgres with a scripted model.
 - **Eval (M6), 2026-12-27 at commit `bba9b80`:** all 40 sample intents with a real model. 38 passed (95%), with 0 constraint violations, 3.52 tool calls per intent, and 4,474 ms average / 12,440 ms p95 per model reply. The run cost $0.036.
 - **Since that run:** #14, #16, #21 and #34 passed with the real model after the fixes for them, before the two-empty-search limit was added.
 

@@ -277,7 +277,9 @@ const fold = (word: string) =>
 
 /**
  * Devanagari spellings of the words the allergy reading knows, as "word:roman". Only that
- * reading uses them. No lifting word is listed, so a message all in Devanagari never lifts one.
+ * reading uses them. Speech to text writes some English words this way too ("नो पीनट्स"). No
+ * lifting word is listed, nor "allergies" or "restrictions", so a message all in Devanagari
+ * never lifts one. "नॉट" is left out, as it would turn an allergy into a denial.
  */
 const DEVANAGARI = new Map(
   [
@@ -296,6 +298,14 @@ const DEVANAGARI = new Map(
     "दोनों:dono दोनो:dono तीनों:teeno",
     "बिना:bina मत:mat नहीं:nahi नही:nahi मना:mana अवॉइड:avoid",
     "डालना:dalna डालो:dalna डालें:dalna डालिए:dalna डालिये:dalna",
+    // English, as a transcript may write it.
+    "नो:no विदाउट:without विथाउट:without फ्री:free स्किप:skip",
+    "अलर्जी:allergy अलर्जिक:allergic इंटॉलरेंट:intolerant इनटॉलरेंट:intolerant",
+    "इन्टॉलरेंट:intolerant इंटोलरेंट:intolerant",
+    "नट:nut ट्री:tree ग्राउंडनट:groundnut आलमंड:almond आल्मंड:almond कैशू:cashew",
+    "वॉलनट:walnut वालनट:walnut पिस्ताचियो:pistachio मिल्क:milk लैक्टोज:lactose",
+    "व्हीट:wheat एग्स:eggs फिश:fish सीफूड:seafood शेलफिश:shellfish प्रॉन:prawn",
+    "प्रॉन्स:prawns श्रिम्प:shrimp श्रिंप:shrimp क्रैब:crab क्रेब:crab लॉबस्टर:lobster",
     "चलता:chalta चलती:chalta चलते:chalta चलेगा:chalega चलेगी:chalega",
     "खाता:khata खाती:khati खाते:khate खाऊंगा:khaunga खाऊंगी:khaungi",
   ]
@@ -316,7 +326,9 @@ const romanized = (message: string) =>
     .replace(/[\u0964\u0965]/g, ".")
     .replace(/[\u0900-\u0963\u0971-\u097f\u200c\u200d]+/g, (word) =>
       word.length > LONGEST_WORD ? word : (DEVANAGARI.get(fold(word)) ?? word),
-    );
+    )
+    // "टू" is also "two", as in "टू पनीर टिक्का", so it is "to" only here.
+    .replace(/\b(allergic|intolerant) टू(?![\u0900-\u097f])/gi, "$1 to");
 
 /** The allergens a word or two stands for: "prawns", "tree nuts". Empty if it names none. */
 function allergensCalled(phrase: string): string[] {

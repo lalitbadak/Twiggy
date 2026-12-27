@@ -7,8 +7,7 @@ import { userFromSession } from "../auth/request";
 import type { Db } from "../db";
 
 const UPSTREAM = "https://api.elevenlabs.io/v1/speech-to-text";
-/** The second is tried only if the first is refused: ElevenLabs lists it as deprecated. */
-const MODELS = ["scribe_v1", "scribe_v2"];
+const MODEL = "scribe_v2";
 const TIMEOUT_MS = 20_000;
 /** Half a minute of speech is well under this, and Vercel refuses a body over 4.5 MB. */
 export const MAX_AUDIO = 3_000_000;
@@ -44,31 +43,27 @@ interface Ask {
 /** The words, or null if the service would not give them. */
 async function transcribe({ key, audio, signal, requestId, language }: Ask) {
   const extension = audio.type.split(";")[0].split("/")[1];
-  for (const model of MODELS) {
-    const form = new FormData();
-    form.append("file", audio, `speech.${extension}`);
-    form.append("model_id", model);
-    // Words only: no "(laughter)" in the message box.
-    form.append("tag_audio_events", "false");
-    form.append("diarize", "false");
-    if (language) form.append("language_code", language);
-    const response = await fetch(UPSTREAM, {
-      method: "POST",
-      headers: { "xi-api-key": key },
-      body: form,
-      signal,
-    });
-    if (response.ok) {
-      const data: unknown = await response.json();
-      const text = (data as { text?: unknown } | null)?.text;
-      return typeof text === "string" ? text.trim() : null;
-    }
+  const form = new FormData();
+  form.append("file", audio, `speech.${extension}`);
+  form.append("model_id", MODEL);
+  // Words only: no "(laughter)" in the message box.
+  form.append("tag_audio_events", "false");
+  form.append("diarize", "false");
+  if (language) form.append("language_code", language);
+  const response = await fetch(UPSTREAM, {
+    method: "POST",
+    headers: { "xi-api-key": key },
+    body: form,
+    signal,
+  });
+  if (!response.ok) {
     // The status alone: 401 is the key, 429 the rate or the quota.
-    console.error(`[${requestId}] stt upstream ${response.status} ${model}`);
-    // Only a refusal of the request itself can be the model's fault.
-    if (![400, 404, 422].includes(response.status)) break;
+    console.error(`[${requestId}] stt upstream ${response.status}`);
+    return null;
   }
-  return null;
+  const data: unknown = await response.json();
+  const text = (data as { text?: unknown } | null)?.text;
+  return typeof text === "string" ? text.trim() : null;
 }
 
 export async function handleStt(db: Db, request: Request, requestId: string): Promise<Response> {

@@ -132,7 +132,7 @@ describe("the words", () => {
     const sent = asked();
     expect(sent.url).toBe("https://api.elevenlabs.io/v1/speech-to-text");
     expect(sent.headers.get("xi-api-key")).toBe(KEY);
-    expect(sent.form.get("model_id")).toBe("scribe_v1");
+    expect(sent.form.get("model_id")).toBe("scribe_v2");
     expect(sent.form.get("tag_audio_events")).toBe("false");
     expect(sent.form.has("language_code")).toBe(false);
     const file = sent.form.get("file") as File;
@@ -143,15 +143,6 @@ describe("the words", () => {
   it("can be nothing, for a silent recording", async () => {
     upstream.mockImplementation(async () => heard("  "));
     expect(await (await post()).json()).toEqual({ text: "" });
-  });
-
-  it.each([400, 404, 422])("come from scribe_v2 if scribe_v1 is refused with %s", async (status) => {
-    upstream.mockImplementationOnce(async () => refused(status));
-    expect(await (await post()).json()).toEqual({ text: SAID });
-    expect([asked(0), asked(1)].map((call) => call.form.get("model_id"))).toEqual([
-      "scribe_v1",
-      "scribe_v2",
-    ]);
   });
 
   it("are asked for again in Hindi when they come in Urdu letters", async () => {
@@ -217,19 +208,13 @@ describe("when the words can't be had", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it.each([401, 429, 500])("says so on a %s, asking once", async (status) => {
+  it.each([400, 401, 422, 429, 500])("says so on a %s, asking once", async (status) => {
     upstream.mockImplementation(async () => refused(status));
     await fallsBack();
     expect(upstream).toHaveBeenCalledOnce();
     expect(logged).toHaveBeenCalledExactlyOnceWith(
-      expect.stringMatching(new RegExp(`stt upstream ${status} scribe_v1$`)),
+      expect.stringMatching(new RegExp(`stt upstream ${status}$`)),
     );
-  });
-
-  it("says so when both models refuse", async () => {
-    upstream.mockImplementation(async () => refused(400));
-    await fallsBack();
-    expect(upstream).toHaveBeenCalledTimes(2);
   });
 
   it.each<[string, () => Promise<Response>]>([

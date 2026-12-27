@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-28: scribe_v2, and English allergy words in Devanagari
+
+- `/api/stt` uses `scribe_v2` alone. `scribe_v1` is no longer tried.
+- The allergy reader now reads English words written in Devanagari ("नो पीनट्स", "विदाउट पीनट्स", "मुझे नट एलर्जी है"). No lifting word was added, so a message all in Devanagari still cannot lift an allergy. Budgets are still not read in Devanagari.
+- README.md and ARCHITECTURE.md describe Scribe voice input and the browser fallback.
+- One live call with a computer-made clip was refused: 401, the key lacks the `speech_to_text` permission. The route answered with the browser fallback. No live transcription has succeeded, so `scribe_v2` is unconfirmed against the service.
+- `typecheck`, `lint`, `test` (1424 passed) and `build` passed.
+
 ## 2026-12-28: voice input through ElevenLabs Scribe
 
 - The mic records with `MediaRecorder` (press to start, press to stop, 30 seconds at most) and `POST /api/stt` sends the recording to ElevenLabs Scribe with no language named. The words fill the message box, and no message goes to Genie until Send is pressed.
