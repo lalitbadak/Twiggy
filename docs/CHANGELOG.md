@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-27: deployed build verified, eval rerun, performance audit
+
+- Pushed `bba9b80`. The live site serves it.
+- Live checks on https://twiggy-beryl.vercel.app with throwaway users: 54 passed, 0 failed (auth and isolation, voided confirmations, a one-order allergy across cart swaps, orders above ₹2,000, the order lifecycle and cancellation, a closed restaurant and injected restaurant text).
+- The throwaway users and their orders remain in the production database.
+- Ran the eval on all 40 intents at `bba9b80`: 38 passed, 0 constraint violations. Updated `docs/eval-results.json`, `README.md` and `ARCHITECTURE.md`.
+- Performance audit: found search loops, a reply lost to the step limit, cut-off replies and unneeded `get_profile` calls. No code changed.
+- Committed, not pushed.
+
 ## 2026-12-27: pre-deploy polish
 
 - The cart panel drops the Confirm button of a preview that a later attempt voided, from the panel, chat or MCP. It learns this from a new read-only `GET /api/orders/preview?confirmation_id=`, which answers `{ confirmation_id, live }`. No existing response changed. Added the route to the REST table in `docs/SPEC.md`.

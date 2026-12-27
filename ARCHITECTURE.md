@@ -178,6 +178,13 @@ What is **not** protected:
 - `POST /api/eval/token` is open to anyone, so that judges can use it. Only the rate limit bounds it.
 - `/mcp` and the commerce API have no rate limit of their own.
 
+## Verification
+
+- **Tests:** 875 unit and integration tests in 21 files, on an in-memory Postgres with a scripted model.
+- **Eval (M6), 2026-12-27 at commit `bba9b80`:** all 40 sample intents with a real model. 38 passed (95%), with 0 constraint violations, 3.52 tool calls per intent, and 4,474 ms average / 12,440 ms p95 per model reply. The run cost $0.036.
+
+The scoring, the two failures and what the numbers leave out are in [README.md](README.md#evaluation-m6).
+
 ## Deployment
 
 Vercel runs the Next.js app, Neon holds the data. The database pool is small (5) and registered with Vercel so idle connections close cleanly. The Genie route may run for up to 60 seconds. Migrations and seeding are run by hand. Setup steps and tests are in [README.md](README.md).

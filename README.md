@@ -116,33 +116,33 @@ mcp '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"track_order
 
 ## Evaluation (M6)
 
-25 of the sample intents in `data/intents.json` (#1 to #25), run end to end through Genie and a real model. Full transcripts are in [docs/eval-results.json](docs/eval-results.json).
+All 40 sample intents in `data/intents.json`, run end to end through Genie and a real model. Full transcripts are in [docs/eval-results.json](docs/eval-results.json).
 
-Run on 2026-12-27 at commit `a25972c`:
+Run on 2026-12-27 at commit `bba9b80`, model `deepseek/deepseek-v4-flash-0731` through OpenRouter:
 
-| Metric | Result |
-|---|---|
-| Model | `deepseek/deepseek-v4-flash-0731` through OpenRouter |
-| Task success | **22 of 25 (88%)** |
-| Satisfiable intents | 19 of 21 (90.5%) |
-| Intents the dataset cannot satisfy | 3 of 4 (75%) |
-| Constraint violations | **0** |
-| Average tool calls per intent | 3.52 |
-| Latency per model reply (35 replies) | average 4,794 ms, p95 11,799 ms |
-| Average time per intent | 6,719 ms |
-| Tokens (79 model calls) | 293,635 input (70,144 of them cached), 19,771 output |
-| Cost of the run | about $0.021, estimated at OpenRouter list price |
+| Metric | All 40 intents | #1 to #25 |
+|---|---|---|
+| Task success | **38 of 40 (95%)** | 24 of 25 (96%) |
+| Satisfiable intents | 33 of 34 (97.1%) | 20 of 21 |
+| Intents the dataset cannot satisfy | 5 of 6 (83.3%) | 4 of 4 |
+| Constraint violations | **0** | 0 |
+| Average tool calls per intent | 3.52 | 3.28 |
+| Latency per model reply, average / p95 | 4,474 / 12,440 ms (56 replies) | 4,122 / 8,997 ms (35 replies) |
+| Average time per intent | 6,278 ms | 5,787 ms |
 
-**The three failures**
+The run made 116 model calls with 450,128 input tokens (95,488 cached) and 32,701 output tokens. It cost $0.036, as reported by OpenRouter for each call. Latency was measured from a development machine with an in-memory database, not from the deployed app.
 
-- **#4, "something nice":** Genie listed dishes and asked which to add, instead of asking what the user wanted.
-- **#20, "a dessert under 150" in Mumbai:** there is no such dish. Genie searched nine times, reached its 6-step limit and ended on "Let me try a couple more searches."
-- **#21, "a vegetarian dinner without dairy under 350":** the connection to the model dropped mid-call. The user would have seen an error message.
+**The two failures**
+
+- **#16, "jain food, gluten free" in Hyderabad:** Genie searched for words such as "jain" and "thali", which match nothing for this user, and said no dish suits a Jain diet. That was wrong: a search with no words finds 10 restaurants for them.
+- **#34, "a dessert under 150" in Hyderabad:** there is no such dish. Genie searched seven times, reached its 6-step limit and ended on "Let me try a different search:".
+
+Two other replies ran out of output tokens, and one of them (#21) was cut off in the middle of a dish.
 
 **Reproduce** (needs `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, no database):
 
 ```bash
-npm run eval -- --limit 25
+npm run eval -- --limit 40
 ```
 
 This overwrites `docs/eval-results.json`. Any limit from 1 to 40 works.
@@ -157,7 +157,7 @@ This overwrites `docs/eval-results.json`. Any limit from 1 to 40 works.
 
 **What these numbers do not show**
 
-- Results vary between runs. Two earlier runs the same day, on slightly older code, both scored 23 of 25 under the same scorer.
+- Results vary between runs. Earlier runs of #1 to #25 the same day, on older code, scored 22 and 23 of 25.
 - The scripted user is not a free conversation.
 - Refusals and "not available" replies are judged by keyword patterns.
 - Violations are not checked for dishes only mentioned in a reply's text.
