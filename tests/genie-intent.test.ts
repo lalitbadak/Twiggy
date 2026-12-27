@@ -1002,7 +1002,6 @@ describe("an English removal that names the food after the noun", () => {
     "remove the allergy",
     "remove the restrictions for this order",
     "remove the allergy restrictions for now",
-    "remove the allergy for my friend",
   ])("%j names no food, so it lifts every one", (message) =>
     expect(readAllergies(message)).toEqual({ add: [], lift: "all" }),
   );
@@ -1010,5 +1009,43 @@ describe("an English removal that names the food after the noun", () => {
   it("lifts nothing when told not to", () => {
     const read = readAllergies("do not remove the allergy to peanut");
     expect(read).toEqual({ add: ["peanut"], lift: [] });
+  });
+});
+
+describe("only a plain reset lifts every exclusion", () => {
+  it.each([
+    "remove all allergies",
+    "please clear all my restrictions",
+    "can you reset this order's restrictions?",
+    "reset order-only exclusions",
+    "saari allergy hata do",
+    "I have no allergies",
+  ])("%j is one", (message) => expect(readAllergies(message)?.lift).toBe("all"));
+
+  it.each([
+    "remove all allergies except dairy",
+    "remove all restrictions but keep dairy",
+    "reset my restrictions and show me dosas",
+    "remove the allergy for my friend",
+  ])("%j lifts nothing", (message) =>
+    expect(readAllergies(message)).toEqual({ add: [], lift: [], kept: true }),
+  );
+});
+
+describe("a new allergy named beside a removal is recorded", () => {
+  it.each<[string, string, string]>([
+    ["remove the allergy to peanut, I am allergic to sesame", "sesame", "peanut"],
+    ["remove the allergy to peanut and I am allergic to kiwi", "kiwi", "peanut"],
+    ["I am allergic to sesame, remove the allergy to peanut", "sesame", "peanut"],
+    ["remove the peanut allergy, my friend has a sesame allergy", "sesame", "peanut"],
+    ["moongfali ki allergy hata do, mujhe sesame se allergy hai", "sesame", "peanut"],
+    ["stop avoiding peanut, I'm allergic to mustard", "mustard", "peanut"],
+  ])("%j", (message, add, lift) =>
+    expect(readAllergies(message)).toEqual({ add: [add], lift: [lift] }),
+  );
+
+  it("records it beside a reset too", () => {
+    const read = readAllergies("remove all allergies I am allergic to sesame");
+    expect(read).toEqual({ add: ["sesame"], lift: [], kept: true });
   });
 });

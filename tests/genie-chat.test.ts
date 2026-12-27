@@ -2178,6 +2178,23 @@ describe("allergy changes the app reports truthfully (V2 QA)", () => {
     },
   );
 
+  it("lifts nothing for a reset with conditions, says so, and records what is new", async () => {
+    const who = await signIn({ allergens: [] });
+    const HINT = 'send "reset order-only exclusions" on its own';
+    await send(who, FRIEND);
+    const kept = await send(who, "remove all restrictions but keep dairy");
+    expect(kept.text).toContain("I didn't change your allergy restrictions.");
+    expect(kept.text).toContain(HINT);
+    expect(await orderOnly(who)).toEqual(["dairy"]);
+
+    const added = await send(who, "remove all allergies, I am allergic to sesame");
+    expect(added.text).toContain("also avoiding sesame.");
+    expect(added.text).toContain(HINT);
+
+    await send(who, "remove the allergy to dairy, I am allergic to kiwi");
+    expect((await orderOnly(who))?.toSorted()).toEqual(["kiwi", "sesame"]);
+  });
+
   it("says why a change was refused when the model says nothing or fails (F07)", async () => {
     const who = await signIn({ allergens: ["peanut"] });
     const override: ToolCall = [

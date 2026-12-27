@@ -867,9 +867,44 @@ function removedAfterNoun(tokens: string[], mentions: Mention[]): Mention[] {
   return found;
 }
 
+/**
+ * Every exclusion is lifted only if the whole message is made of these: "remove all allergies",
+ * "allergy hata do". Anything more, such as "except dairy", lifts nothing.
+ */
+const RESET_WORDS = new Set([
+  ...["remove", "clear", "forget", "drop", "lift", "ignore", "reset", "cancel", "delete", "hata"],
+  ...["restriction", "restrictions", "allergy", "allergies", "allergen", "exclusion", "exclusions"],
+  ...["the", "my", "that", "this", "these", "those", "all", "any", "of", "and", "no", "more"],
+  ...["order", "orders", "only", "temporary", "saved", "existing", "current", "previous", "for"],
+  ...["now", "today", "tonight", "i", "me", "have", "can", "could", "would", "will", "you"],
+  ...["please", "pls", "plz", "kindly", "just", "ok", "okay", "hey", "hi", "thanks", "thank"],
+  // Hinglish
+  ...["do", "de", "dijiye", "karo", "kar", "kardo", "meri", "mera", "mere", "saari", "sari"],
+  ...["sab", "sabhi", "ab", "abhi", "bhai", "yaar", "wali", "wala", "wale", "ke", "ki", "ka"],
+  ...["ko", "se", "ye", "yeh", "wo", "woh", "purani", "pehle"],
+]);
+
+/** Where one statement ends and another may start. */
+const STATEMENT_BREAK =
+  /[,;]|\bbut\b|\blekin\b|\b(?:and|aur)\b(?= (?:i|im|we|my|also|he|she|mujhe|main|meri|mera)\b)|(?= (?:i am|im|i have)\b)/;
+const TAKES_OFF =
+  /\b(?:remove|clear|forget|drop|lift|ignore|reset|cancel|delete|stop|no longer|hata|hatao)\b/;
+
+/**
+ * What a sentence says beside the removal in it: "..., I am allergic to sesame". Null if it
+ * holds no removal, or nothing else.
+ */
+function besideRemoval(sentence: string): string | null {
+  const parts = sentence.split(STATEMENT_BREAK);
+  const rest = parts.filter((part) => !TAKES_OFF.test(part));
+  return rest.length > 0 && rest.length < parts.length ? rest.join(" , ") : null;
+}
+
 export interface Allergies {
   add: string[];
   lift: string[] | "all";
+  /** A reset of everything came with more words, so nothing was lifted for it. */
+  kept?: true;
 }
 
 /**
@@ -884,8 +919,10 @@ export function readAllergies(
   const add = new Set<string>();
   const lift = new Set<string>();
   let liftAll = false;
+  let kept = false;
 
   const text = joined(lower(romanized(message)));
+  const plain = words(text).every((word) => RESET_WORDS.has(word));
   for (const sentence of text.match(/[^.!?\n]+[.!?\n]*/g) ?? []) {
     const tokens: string[] = sentence.match(/[\p{L}\p{M}\p{N}]+|,/gu) ?? [];
     const asked = sentence.includes("?") && !POLITE.test(words(sentence).join(" "));
@@ -908,7 +945,10 @@ export function readAllergies(
       tokens.slice(Math.max(0, end - 6), end).some((word) => NEGATORS.has(word) && word !== "no");
 
     if (!asked) {
-      if (liftsAll && !forbidden()) liftAll = true;
+      if (liftsAll && !forbidden()) {
+        if (plain) liftAll = true;
+        else kept = true;
+      }
       mentions.forEach(({ start, end, allergens, hindi }, i) => {
         const before = tokens.slice(0, start).join(" ");
         const after = tokens.slice(end).join(" ");
@@ -968,11 +1008,14 @@ export function readAllergies(
         }
       }
     }
+    // A removal in a sentence doesn't hide what else it says to avoid.
+    const rest = asked ? null : besideRemoval(sentence);
+    if (rest) for (const word of readAllergies(rest)?.add ?? []) add.add(word);
   }
 
   const lifted = [...lift].filter((word) => !add.has(word));
-  if (add.size === 0 && lifted.length === 0 && !liftAll) return null;
-  return { add: [...add], lift: liftAll ? "all" : lifted };
+  if (add.size === 0 && lifted.length === 0 && !liftAll && !kept) return null;
+  return { add: [...add], lift: liftAll ? "all" : lifted, ...(kept && { kept: true as const }) };
 }
 
 // A diet asked for in Hinglish.

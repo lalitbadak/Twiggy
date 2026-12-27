@@ -253,6 +253,8 @@ interface Heard {
   lifted: string[];
   /** It asked to change what is avoided, and nothing changed. */
   unchanged: boolean;
+  /** It asked to lift everything, with more words than a reset. */
+  kept: boolean;
 }
 
 /** Records what the message said to avoid for this order, before anything reads the cart. */
@@ -266,11 +268,15 @@ async function hear({ ctx, message }: ReplyOptions): Promise<Heard> {
     done = changed.data;
   }
   const nothing = done.added.length === 0 && done.lifted.length === 0;
-  return { ...done, unchanged: nothing && asksRestrictionChange(message, said) };
+  const unchanged = nothing && asksRestrictionChange(message, said);
+  return { ...done, unchanged, kept: said?.kept === true };
 }
 
+const TO_RESET =
+  'To lift every exclusion for this order, send "reset order-only exclusions" on its own.';
+
 /** The change in the app's own words, so it doesn't depend on the model mentioning it. */
-function allergyNote({ added, lifted }: Heard, live: Live | null): string | null {
+function allergyNote({ added, lifted, kept }: Heard, live: Live | null): string | null {
   const notes: string[] = [];
   if (added.length > 0) {
     notes.push(
@@ -289,11 +295,12 @@ function allergyNote({ added, lifted }: Heard, live: Live | null): string | null
     }
   }
   if (lifted.length > 0) notes.push(`I've stopped avoiding ${listed(lifted)} for this order.`);
+  else if (kept && live?.cart.order_allergens?.length) notes.push(`I lifted nothing. ${TO_RESET}`);
   return notes.join(" ") || null;
 }
 
 /** Said by the app, not the model, so that no change is claimed that did not happen. */
-function unchangedNote(saved: string[], live: Live | null): string {
+function unchangedNote(saved: string[], live: Live | null, kept: boolean): string {
   const extra = live?.cart.order_allergens ?? [];
   return [
     "I didn't change your allergy restrictions.",
@@ -303,6 +310,7 @@ function unchangedNote(saved: string[], live: Live | null): string {
     saved.length > 0
       ? `Your saved profile avoids ${listed(saved)}; change that on the Profile page.`
       : "",
+    kept && extra.length > 0 ? TO_RESET : "",
     "I did nothing else with that message.",
   ]
     .filter(Boolean)
@@ -519,7 +527,7 @@ export function genieReply(options: ReplyOptions) {
       } else if (heard.unchanged) {
         // The dishes last named can still be pointed at. No offer survives.
         await saveMemory(ctx.db, ctx.user.id, requestId, { pending: null, shown: memory.shown });
-        say(writer, unchangedNote(options.profile.allergens, live));
+        say(writer, unchangedNote(options.profile.allergens, live, heard.kept));
       } else {
         await converse(writer, options, memory, live, heard);
       }
