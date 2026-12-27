@@ -462,7 +462,7 @@ const APPROVAL_WORDS = new Set([
   ...["order", "swap", "replacement", "change", "add", "remove", "replace", "switch", "clear"],
   ...["empty", "cancel", "update", "show", "preview", "checkout", "check", "out", "the", "my"],
   ...["a", "an", "i", "id", "would", "like", "want", "to", "lets", "let", "us", "me", "for", "of"],
-  ...["course", "now", "please", "pls", "thanks", "thank", "you", "then", "just", "only"],
+  ...["with", "course", "now", "please", "pls", "thanks", "thank", "you", "then", "just", "only"],
   ...["existing", "current", "pending", "cart", "basket", "happen", "looks", "sounds", "good"],
   ...["great", "perfect", "fine", "thats", "right", "haan", "han", "ha", "ji", "kar", "karo"],
   ...["kardo", "theek", "thik", "hai", "sahi", "abhi", "हाँ", "हां", "जी", "करो", "कर", "दो"],
@@ -532,9 +532,12 @@ export function readApproval(message: string, offered: Offered): Approval | null
   // Turning an order down needs no more care than that.
   if (noOrder && offered === "order") return { noOrder, preview: false };
   if (!fits(said, offered)) return null;
-  const asksToOrder = ["place", "order", "preview", "checkout"].some((word) => said.has(word));
+  // "Don't place the order" turns down the order, not a preview asked for beside it.
+  const asking = noOrder
+    ? ["preview", "checkout", "check"]
+    : ["place", "order", "preview", "checkout"];
   const cart = offered !== "order" && !offered.every((tool) => tool === "cancel_order");
-  return { noOrder, preview: cart && !noOrder && asksToOrder };
+  return { noOrder, preview: cart && asking.some((word) => said.has(word)) };
 }
 
 // What else one message asks for.
@@ -548,10 +551,15 @@ const requests = (message: string) =>
 const PREVIEW =
   /\b(?:preview|checkout|check out|place (?:(?:the|my|this|that|an) )?order|place it|order summary)\b/g;
 
+/** A dash between two thoughts: "don't order yet — show the preview". */
+const DASH = /[—–]| -+ /;
+
 /** Whether the message asks to see the order preview, perhaps after a change. */
 export function wantsPreview(message: string): boolean {
   if (READ_ONLY.test(words(message).join(" "))) return false;
+  // Split on dashes here only. In clausesOf it would let a "don't" be left behind by a change.
   return requests(message)
+    .flatMap((sentence) => sentence.split(DASH))
     .flatMap(clausesOf)
     .some((clause) => {
       const text = clause.join(" ");

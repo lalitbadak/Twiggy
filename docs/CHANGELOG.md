@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-27: QA fixes within the current spec
+
+- A preview refused because a change was still waiting no longer counts as tried, so the app previews after the change.
+- A yes that says not to place the order ("do the swap but don't place the order") now still shows a preview that was asked for, and offers no order.
+- A preview request written after a dash is now seen, and "go ahead with the swap" and "proceed with the replacement" are accepted as a yes.
+- The cart panel drops an error once the cart changes, from the web, Genie or MCP.
+- Tool-call markup that a model writes as text is no longer shown. The turn ends with the usual error, takes no further model step and saves no offer. Changes already made by real tool calls in that turn stay.
+- Added `app/error.tsx`, a retry page for a screen that fails to load. The cause of the reported page-load failure is still unknown.
+- A change of city forgets the dishes Genie last named. The chat's earlier text is still sent to the model.
+- Added 15 tests and strengthened one. 12 of those 16 fail on the previous code; the other 4 are controls.
+- The old and new cart panel were run in Chromium against an in-memory API, and `app/error.tsx` in the built app with an unreachable database. Neither has an automated test.
+- `typecheck`, `lint`, `test` (813 passed) and `build` passed. The end-to-end suite and the model eval were not run, so the eval results predate these changes.
+- Committed, not pushed.
+
 ## 2026-12-27: Step 5, fresh eval, README and ARCHITECTURE
 
 - Reran `npm run eval -- --limit 25` on `a25972c` with `deepseek/deepseek-v4-flash-0731`: 22 of 25 passed (88%); 19 of 21 satisfiable and 3 of 4 unsatisfiable. 0 constraint violations. 3.52 tool calls per intent. 4,794 ms average and 11,799 ms p95 per model reply. 293,635 input and 19,771 output tokens, about $0.021 estimated at list price, since one call reported no cost. `docs/eval-results.json` holds this run.

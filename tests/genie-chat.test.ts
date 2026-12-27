@@ -68,7 +68,8 @@ type Streamed = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
 type Part = Streamed["stream"] extends ReadableStream<infer P> ? P : never;
 type ToolCall = [name: string, input: object];
 interface Step {
-  text?: string;
+  /** A list streams the text in that many chunks. */
+  text?: string | string[];
   calls?: ToolCall[];
   /** Runs before the model answers: what the user does in the app meanwhile. */
   before?: () => unknown;
@@ -90,7 +91,7 @@ function scripted(...steps: Step[]) {
       if (text) {
         chunks.push(
           { type: "text-start", id: "t" },
-          { type: "text-delta", id: "t", delta: text },
+          ...[text].flat().map((delta) => ({ type: "text-delta" as const, id: "t", delta })),
           { type: "text-end", id: "t" },
         );
       }
@@ -1413,6 +1414,7 @@ describe("a natural yes (DEF-06)", () => {
     );
     await send(who, "maybe swap my dosa for idli sambar and show preview", { model });
     const reply = await send(who, "Yes, do the swap but do not place the order");
+    expect(reply.text).toContain("Preview from Chaat Hub 1: 1 × Idli Sambar, ₹286");
     expect(reply.text).toContain("I haven't placed any order.");
     expect(reply.text).not.toContain("Place this order");
     await send(who, "yes");
@@ -1626,6 +1628,30 @@ describe("a preview asked for with a change (DEF-08)", () => {
     await send(who, "yes");
     expect((await holdings(who)).orders).toHaveLength(1);
   });
+
+  it("shows one when the model asked for it before the swap was whole", async () => {
+    const who = await signIn();
+    await put(who, DOSA);
+    const model = calling(
+      ["remove_from_cart", { dish_id: DOSA }],
+      ["preview_order", {}],
+      ["add_to_cart", { dish_id: IDLI }],
+    );
+    const reply = await send(who, "replace my dosa with idli sambar and show preview", { model });
+    expect(reply.outputs.map((output) => output.code)).toContain("CONFIRM_FIRST");
+    expect(reply.text).toContain("Place this order from Chaat Hub 1: 1 × Idli Sambar");
+    expect(await holdings(who)).toEqual({ cart: [`${IDLI} x1`], orders: [] });
+  });
+
+  it("shows one, offering no order, when the yes asks for it without ordering", async () => {
+    const { who } = await offered("maybe swap my dosa for idli sambar");
+    const done = await send(who, "yes, show me the preview but don't place the order");
+    expect(done.text).toContain("Preview from Chaat Hub 1: 1 × Idli Sambar, ₹286");
+    expect(done.text).toContain("I haven't placed any order.");
+    expect(done.text).not.toContain("Place this order");
+    await send(who, "yes");
+    expect(await holdings(who)).toEqual({ cart: [`${IDLI} x1`], orders: [] });
+  });
 });
 
 describe("picking from a list (DEF-05)", () => {
@@ -1678,6 +1704,73 @@ describe("picking from a list (DEF-05)", () => {
     const who = await signIn();
     await pick(who, "add the first one", IDLI);
     expect((await holdings(who)).cart).toEqual([]);
+  });
+});
+
+describe("a tool call written out as text (F-03)", () => {
+  // Split mid-marker, as a provider's stream can be.
+  const LEAK = ["Adding it. <", "｜DSML｜tool_calls>\n<｜DSML｜invoke name=", '"add_to_cart">'];
+
+  it("is not shown, ends in an error, and leaves nothing for a yes", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const who = await signIn();
+    const model = scripted(
+      { text: LEAK, calls: [["add_to_cart", { dish_id: IDLI }]] },
+      { text: "Still here." },
+    );
+    const reply = await send(who, "what's good here?", { model });
+    expect(reply.text).toBe("Adding it. ");
+    expect(reply.raw).not.toContain("DSML");
+    expect(reply.raw).toContain("Genie could not finish that.");
+    expect(model.doStreamCalls).toHaveLength(1);
+    await send(who, "yes");
+    expect((await holdings(who)).cart).toEqual([]);
+    log.mockRestore();
+  });
+
+  it("is caught in the other forms too", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const mark of ["<|tool_calls_begin|>", "<tool_call>", "<function_calls>"]) {
+      const model = scripted({ text: `Sure. ${mark}{"name":"clear_cart"}` });
+      const reply = await send(await signIn(), "hello", { model });
+      expect(reply.text, mark).toBe("Sure. ");
+      expect(reply.raw, mark).toContain("Genie could not finish that.");
+    }
+    log.mockRestore();
+  });
+
+  it("leaves an ordinary < as it was written", async () => {
+    const text = ["Under <", " ₹300 there is idli. a <", "b <tool> and <", "f", " it ends <"];
+    const reply = await send(await signIn(), "hello", { model: scripted({ text }) });
+    expect(reply.text).toBe(text.join(""));
+    expect(reply.raw).not.toContain("Genie could not finish that.");
+  });
+});
+
+describe("the dishes named before a change of city (F-08)", () => {
+  async function namedAfter(change: object) {
+    const who = await signIn();
+    const listing = scripted(
+      { calls: [["get_menu", { restaurant_id: "R001" }]] },
+      { text: "1. Idli Sambar" },
+    );
+    await send(who, "what is good here?", { model: listing });
+    await saveProfile(who, change);
+    const next = await send(who, "hello", {
+      history: [
+        ["user", "what is good here?"],
+        ["assistant", "1. Idli Sambar"],
+      ],
+    });
+    return JSON.stringify(next.model.doStreamCalls[0].prompt);
+  }
+
+  it("are given to the model while the city stays", async () => {
+    expect(await namedAfter({ budget: 900 })).toContain("[Dishes named above: D0005");
+  });
+
+  it("are forgotten once it changes", async () => {
+    expect(await namedAfter({ city: "Pune" })).not.toContain("[Dishes named above:");
   });
 });
 

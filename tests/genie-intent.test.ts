@@ -442,6 +442,24 @@ describe("readApproval (DEF-06)", () => {
     expect(readApproval(message, swap)).toEqual({ noOrder: true, preview: false });
   });
 
+  it.each(["go ahead with the swap", "yes please proceed with the replacement"])(
+    "takes %j as a yes to a swap",
+    (message) => {
+      expect(readApproval(message, swap)).toEqual({ noOrder: false, preview: false });
+    },
+  );
+
+  it("takes no new request for a yes", () => {
+    expect(readApproval("yes, swap it with idli", swap)).toBeNull();
+  });
+
+  it.each([
+    "yes, show me the preview but don't place the order",
+    "do the swap and checkout but do not place the order",
+  ])("reads %j as a preview without an order", (message) => {
+    expect(readApproval(message, swap)).toEqual({ noOrder: true, preview: true });
+  });
+
   it("fits the verb to what was offered", () => {
     expect(readApproval("yes, place it", ["cancel_order"])).toBeNull();
     expect(readApproval("order kar do", ["cancel_order"])).toBeNull();
@@ -491,6 +509,8 @@ describe("wantsPreview (DEF-08)", () => {
     "add idli and checkout",
     "swap it, then show me the preview",
     "add the dosa and place the order",
+    "Don't place the order yet — swap the paneer for veg biryani and show a new preview",
+    "don't order it - show me the preview",
   ])("is true for %j", (message) => expect(wantsPreview(message)).toBe(true));
 
   it.each([
@@ -499,6 +519,7 @@ describe("wantsPreview (DEF-08)", () => {
     "add idli, I'll checkout later",
     "how do I checkout",
     "show the preview without changing anything",
+    "add idli — don't checkout",
   ])("is false for %j", (message) => expect(wantsPreview(message)).toBe(false));
 });
 

@@ -24,6 +24,7 @@ import {
   MODEL_TOOLS,
   onlyCancels,
   previewQuestion,
+  previewSummary,
   previewWith,
 } from "./guard";
 import { readAllergies, readApproval, type Approval } from "./intent";
@@ -45,6 +46,28 @@ const NOT_PLACED = "I haven't placed any order.";
 export const NO_REPLY =
   "I couldn't finish that answer. Check your cart and orders for anything that changed, or " +
   "ask me for something more specific.";
+
+/** How a provider's tool call looks when it arrives as text instead of as a call. */
+const MARKUP = [
+  ...["<｜", "</｜", "<|", "<tool_call", "</tool_call"],
+  ...["<function_calls", "</function_calls"],
+];
+
+/**
+ * What of the text so far can be shown. The end is held back while it could still be the start
+ * of a tool call, since a marker can be split between two chunks.
+ */
+function screen(text: string): { clear: string; held: string; leaked: boolean } {
+  const found = MARKUP.map((mark) => text.indexOf(mark)).filter((at) => at >= 0);
+  if (found.length > 0) {
+    return { clear: text.slice(0, Math.min(...found)), held: "", leaked: true };
+  }
+  // Every marker starts with its only "<", so only the last one can begin a partial marker.
+  const last = text.lastIndexOf("<");
+  const partial = last >= 0 && MARKUP.some((mark) => mark.startsWith(text.slice(last)));
+  const from = partial ? last : text.length;
+  return { clear: text.slice(0, from), held: text.slice(from), leaked: false };
+}
 
 export interface PastMessage {
   role: "user" | "assistant";
@@ -173,8 +196,7 @@ async function acceptOffer(
   }
 
   // The preview the request asked for follows its change, and stops there.
-  const asked = offer.kind === "calls" && (offer.then_preview || approval.preview);
-  const follow = asked && !approval.noOrder;
+  const follow = offer.kind === "calls" && (offer.then_preview || approval.preview);
   const notes = [doneText(results, follow)];
   if (follow) {
     // Going ahead without allergen data was part of the yes.
@@ -182,14 +204,17 @@ async function acceptOffer(
     const input = unchecked ? { accept_unchecked_allergens: true } : {};
     const outcome = await previewWith(ctx, requestId, input, budget);
     show(writer, "preview_order", input, outcome);
-    if (outcome.ok) {
+    if (!outcome.ok) {
+      notes.push(outcome.failure.error);
+    } else if (approval.noOrder) {
+      // Shown, but nothing is offered, so a later "yes" places nothing.
+      notes.push(previewSummary(outcome.data as unknown as PreviewData));
+    } else {
       const preview = outcome.data as unknown as PreviewData;
       const { confirmation_id, total } = preview;
       const pending = { kind: "order" as const, confirmation_id, total, asked_twice: false };
       await saveMemory(ctx.db, ctx.user.id, requestId, { pending, shown: [] });
       notes.push(previewQuestion(preview));
-    } else {
-      notes.push(outcome.failure.error);
     }
   }
   if (approval.noOrder) notes.push(NOT_PLACED);
@@ -270,12 +295,14 @@ async function converse(
     ]),
   );
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  /** Set when the model wrote a tool call out as text, which runs nothing. */
+  let leaked = false;
   const result = streamText({
     model,
     instructions: instructions(profile, budget, { cleared, live: liveNote(live) }),
     messages: modelMessages(options, shown),
     tools,
-    stopWhen: [isStepCount(MAX_STEPS), () => turn.finished],
+    stopWhen: [isStepCount(MAX_STEPS), () => turn.finished || leaked],
     abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     maxRetries: 1,
@@ -289,6 +316,14 @@ async function converse(
   /** What the model said after the budget stopped something. */
   let explanation = "";
   const muted = new Set<string>();
+  /** The end of each part's text, held back in case it starts a tool call. */
+  const tails = new Map<string, string>();
+  const speak = (id: string, delta: string) => {
+    if (!delta) return;
+    reply += delta;
+    if (capped) explanation += delta;
+    writer.write({ type: "text-delta", id, delta });
+  };
   const chunks = toUIMessageStream({
     stream: result.stream,
     sendStart: false,
@@ -313,12 +348,24 @@ async function converse(
     if (chunk.type === "text-start" && holding) muted.add(chunk.id);
     const isText =
       chunk.type === "text-start" || chunk.type === "text-delta" || chunk.type === "text-end";
-    if (isText && muted.has(chunk.id)) continue;
+    if (isText && (muted.has(chunk.id) || leaked)) continue;
     if (chunk.type === "text-delta") {
-      reply += chunk.delta;
-      if (capped) explanation += chunk.delta;
+      const screened = screen((tails.get(chunk.id) ?? "") + chunk.delta);
+      tails.set(chunk.id, screened.held);
+      speak(chunk.id, screened.clear);
+      leaked = screened.leaked;
+      // Nothing from the marker on is shown, so the part it was in is closed here.
+      if (leaked) writer.write({ type: "text-end", id: chunk.id });
+      continue;
     }
+    if (chunk.type === "text-end") speak(chunk.id, tails.get(chunk.id) ?? "");
     writer.write(chunk);
+  }
+
+  if (leaked && !broken) {
+    broken = true;
+    console.error(`[${requestId}] genie sent a tool call as text`);
+    writer.write({ type: "error", errorText: SORRY });
   }
 
   // The browser stops reading at an error, so the question would never be seen. Nothing is

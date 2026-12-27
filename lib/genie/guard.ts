@@ -212,20 +212,31 @@ export function doneText(
   return sentences.join(" ");
 }
 
-export function previewQuestion(preview: PreviewData): string {
+/** The preview in one line, and the warnings to go with it. */
+function previewParts(preview: PreviewData) {
   const items = preview.items.map((item) => `${item.quantity} × ${item.name}`).join(", ");
   const to = preview.delivery_address ?? "your city's default delivery point";
-  // The engine's large-order warning is written for MCP clients, so it is replaced here.
-  const notes = preview.warnings.filter((warning) => !warning.includes("confirm_large_order"));
+  return {
+    line:
+      `${preview.restaurant.name}: ${items}, ₹${preview.total}, about ` +
+      `${preview.eta_minutes} minutes, to ${to}`,
+    // The engine's large-order warning is written for MCP clients, so it is left out here.
+    notes: preview.warnings.filter((warning) => !warning.includes("confirm_large_order")),
+  };
+}
+
+export function previewQuestion(preview: PreviewData): string {
+  const { line, notes } = previewParts(preview);
   if (preview.requires_large_order_confirmation) {
     notes.unshift("It is above ₹2,000, so I will ask you twice.");
   }
-  return [
-    `Place this order from ${preview.restaurant.name}: ${items}, ₹${preview.total}, about ` +
-      `${preview.eta_minutes} minutes, to ${to}?`,
-    ...notes,
-    "Reply yes.",
-  ].join(" ");
+  return [`Place this order from ${line}?`, ...notes, "Reply yes."].join(" ");
+}
+
+/** A preview shown to a user who said not to order: it asks nothing. */
+export function previewSummary(preview: PreviewData): string {
+  const { line, notes } = previewParts(preview);
+  return [`Preview from ${line}.`, ...notes].join(" ");
 }
 
 /** preview_order under the budget stated in chat, whether or not the caller passed it. */
@@ -527,7 +538,6 @@ export function createTurn(options: {
       input = { ...asked, exclude_allergens: [...new Set([...avoid, ...passed])].slice(0, 20) };
     }
     if (tool.name === "preview_order") {
-      previewTried = true;
       if (held.length > 0) {
         const then = previewWanted ? " The app will preview it after that." : "";
         const error = `The user has to confirm the change first.${then}`;
@@ -536,6 +546,8 @@ export function createTurn(options: {
       if (staged.length > 0) {
         return { error: "Add the replacement first.", code: "CONFIRM_FIRST" };
       }
+      // Only a preview that really runs counts, so a refused one is still made up for in settle.
+      previewTried = true;
     }
     const changing = CHANGING.has(tool.name);
     const adding = tool.name === "add_to_cart";

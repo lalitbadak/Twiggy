@@ -25,8 +25,17 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
   const [spent, setSpent] = useState<string>();
   const [largeAsked, setLargeAsked] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  /** What went wrong, and the version of the cart it was about. */
+  const [problem, setProblem] = useState<{ text: string; version?: number }>();
   const view = cart.data;
+
+  // The version is read once the refresh after the action is in. A later change to the cart,
+  // made here, in the chat or anywhere else, takes the message with it.
+  if (!busy && view && problem && problem.version === undefined) {
+    setProblem({ ...problem, version: view.version });
+  }
+  const outdated = problem?.version !== undefined && problem.version !== view?.version;
+  const failure = outdated ? undefined : problem?.text;
 
   // A confirmation lasts 10 minutes, so the later expiry is the newer preview.
   const latest = [own, suggested]
@@ -47,7 +56,7 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
     try {
       await work();
     } catch (error) {
-      setProblem(messageOf(error));
+      setProblem({ text: messageOf(error) });
     } finally {
       await cart.refresh();
       onChange?.();
@@ -242,9 +251,9 @@ export function CartPanel({ cart, suggested, onChange }: Props) {
           </Link>
         </p>
       )}
-      {(problem ?? cart.error) && (
+      {(failure ?? cart.error) && (
         <p role="alert" className="problem mt-3">
-          {problem ?? cart.error}
+          {failure ?? cart.error}
         </p>
       )}
     </section>

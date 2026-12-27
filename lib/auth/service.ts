@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { ALLERGENS, isKnownAllergen, normalizeAllergens } from "../commerce/allergens";
 import { CITIES, canonicalCity } from "../commerce/cities";
-import { markOfferStale } from "../commerce/offers";
+import { forgetShown, markOfferStale } from "../commerce/offers";
 import type { Db } from "../db";
 import { dietType, users } from "../db/schema";
 import {
@@ -145,6 +145,7 @@ export async function updateProfile(db: Db, request: Request, now = new Date()) 
   const matters = (row: typeof user) =>
     JSON.stringify([row.diet, row.allergens, row.city, row.address]);
   if (matters(user) !== matters(updated)) await markOfferStale(db, user.id);
+  if (user.city !== updated.city) await forgetShown(db, user.id);
   return json(profile(updated));
 }
 
