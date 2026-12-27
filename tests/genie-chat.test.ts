@@ -2043,3 +2043,85 @@ describe("Hinglish in a chat", () => {
     expect(found.every((dish) => dish.jain_friendly)).toBe(true);
   });
 });
+
+describe("a Hinglish allergy list and the time of day in a chat", () => {
+  it("keeps every allergen of a list for the order", async () => {
+    const who = await signIn({ allergens: [] });
+    await send(who, "moongfali aur til se allergy hai");
+    expect(unwrap(await getCart(engine(who))).order_allergens?.toSorted()).toEqual([
+      "peanut",
+      "sesame",
+    ]);
+    const model = calling(["add_to_cart", { dish_id: "D0010" }]);
+    await send(who, "add lemon rice", { model });
+    expect((await holdings(who)).cart).toEqual([]);
+  });
+
+  it("tells the model the time in India", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-01-15T02:00:00Z"));
+      const model = scripted({ text: "Idli, perhaps." });
+      await send(await signIn(), "What's good right now?", { model });
+      expect(JSON.stringify(model.doStreamCalls[0].prompt[0])).toContain(
+        "Current IST time: 7:30 AM (breakfast).",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Hinglish, the time of day and the allergy guards together", () => {
+  const PEANUT_RICE = "D0010";
+
+  it("states the meal slot, keeps the language rules and blocks every allergen named", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-01-15T07:00:00Z"));
+      const who = await signIn({ allergens: [] });
+      const avoided = async () =>
+        unwrap(await getCart(engine(who))).order_allergens?.toSorted();
+
+      // An open question in mixed script, and a model that adds a blocked dish unasked.
+      const model = scripted(
+        {
+          calls: [
+            ["search_restaurants", { query: "" }],
+            ["add_to_cart", { dish_id: PEANUT_RICE }],
+          ],
+        },
+        { text: "Yeh options dekhiye." },
+      );
+      const open = await send(who, "मुझे मूंगफली और तिल से एलर्जी है। abhi kya khau?", { model });
+
+      const rules = JSON.stringify(model.doStreamCalls[0].prompt[0]);
+      expect(rules).toContain("Current IST time: 12:30 PM (lunch).");
+      expect(rules).toContain("reply in polite Hinglish in Roman letters");
+      expect(rules).toContain("preview first");
+      expect(rules).toContain("The app enforces the diet, allergens and city.");
+      expect(await avoided()).toEqual(["peanut", "sesame"]);
+
+      const found = open.outputs[0] as { restaurants: { dishes: { allergens: string[] }[] }[] };
+      const dishes = found.restaurants.flatMap((restaurant) => restaurant.dishes);
+      expect(dishes.length).toBeGreaterThan(0);
+      expect(dishes.filter((dish) => dish.allergens.includes("peanut"))).toEqual([]);
+      expect((await holdings(who)).cart).toEqual([]);
+
+      // Asked for outright, the dish is still refused.
+      const asked = await send(who, "add lemon rice", {
+        model: calling(["add_to_cart", { dish_id: PEANUT_RICE }]),
+      });
+      expect(asked.outputs[0]).toMatchObject({ code: "ALLERGEN_CONFLICT" });
+      expect((await holdings(who)).cart).toEqual([]);
+
+      // An English list adds to the same order, and the saved profile stays as it was.
+      await send(who, "no mustard or dairy");
+      expect(await avoided()).toEqual(["dairy", "mustard", "peanut", "sesame"]);
+      const [row] = await db.select().from(users).where(eq(users.id, who.id));
+      expect(row.allergens).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

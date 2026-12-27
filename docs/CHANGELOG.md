@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-27: allergy lists and time of day
+
+- English allergy lists record every allergen too. `peanut and sesame allergy` kept only sesame, `sesame and peanut allergy` only peanut, and `no sesame or peanuts` nothing. `&`, `/` and "as well as" join a list.
+- A dish named right after "no X and" counts as part of the list, so `no onion and egg roll` records egg.
+- A Hinglish or Devanagari allergy list now records every allergen it names. `jhinga aur til se allergy hai` kept only "til", `allergy hai kaju aur badam se` kept nothing, and `dono se allergy` recorded "dono".
+- `til`, `sarson`, sesame, mustard and celery have no dish data. In a list they are recorded as sesame, mustard and celery. Alone, `til` is still recorded as typed.
+- The list reading only adds allergens. An English cue never covers a Hindi food word, so `no paneer or peanuts` records peanut alone. English negation and single allergens are read as before.
+- Genie's instructions state the time in India and the meal slot, worked out as UTC + 330 minutes. An open question is answered from a search with no words, a craving wins over the time, and the time says nothing about opening hours.
+- Added a second starter to the empty chat: "What's good right now?".
+- REST, `/mcp`, `docs/SPEC.md` and `docs/eval-results.json` are unchanged.
+- Added 95 tests, one of them through the chat with Devanagari and Hinglish input, the Indian time, the allergy guard and the cart together. The 1,008 earlier tests pass unchanged.
+- `typecheck`, `lint`, `test` (1103 passed) and `build` passed. Both starters were run in Chromium against stubbed endpoints. No real model was called.
+- Committed and pushed.
+
 ## 2026-12-27: Hinglish support
 
 - Genie reads Hinglish food words for allergens (`moongfali`, `doodh`, `gehu`, `anda` and others), only beside a cue such as `bina`, `mat dalna`, `nahi chalta`, `mana` or an allergy word. They are kept for the order like English ones. Ordering a paneer dish blocks nothing. `akhrot` and `pista` count as tree nuts.

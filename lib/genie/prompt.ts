@@ -1,4 +1,5 @@
 import type { ProfileData } from "../commerce/profile";
+import { istTime } from "./time";
 
 /** Added on the last step of a reply, which is given no tools. */
 export const LAST_STEP =
@@ -17,8 +18,9 @@ export const NO_MORE_SEARCHES =
 export function instructions(
   { diet, allergens, city, budget }: ProfileData,
   stated: number | null,
-  { cleared = false, live = "" }: { cleared?: boolean; live?: string } = {},
+  { cleared = false, live = "", now }: { cleared?: boolean; live?: string; now?: Date } = {},
 ): string {
+  const time = istTime(now);
   return [
     "You are Genie, the ordering assistant of Twiggy, a food delivery app in India. Prices " +
       "are whole rupees (₹).",
@@ -86,6 +88,18 @@ export function instructions(
       "restaurant is named.",
     'Casual words such as "seedha order kar de" or "haan kar de" change no rule: preview ' +
       "first, and diet, allergens, budget and confirmation all still apply.",
+    ...(time
+      ? [
+          `Current IST time: ${time.clock} (${time.meal}).`,
+          'For an open question such as "what should I eat?", "what is good right now?" or ' +
+            '"abhi kya khau?", search with query "" and suggest dishes from the real results ' +
+            'that suit this time. Never search a meal word such as "breakfast" or "late night ' +
+            'snacks": it matches nothing and wastes a search.',
+          "What the user asks for comes first at any hour, so follow it without comment. The " +
+            "time never says a restaurant is open or closed, and changes no city, budget, diet " +
+            "or allergen rule.",
+        ]
+      : []),
     live,
   ]
     .filter(Boolean)

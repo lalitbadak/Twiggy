@@ -293,6 +293,7 @@ const DEVANAGARI = new Map(
     "वाला:wala वाली:wali वाले:wale कुछ:kuch मुझे:mujhe हमें:hume कोई:koi किसी:kisi",
     "और:aur या:ya है:hai हैं:hai साथ:sath मेरा:mera मेरी:meri मेरे:mere",
     "चीज:cheez चीजों:cheez खाने:food धूल:dust ये:ye यह:yeh इससे:isse उससे:usse क्या:kya",
+    "दोनों:dono दोनो:dono तीनों:teeno",
     "बिना:bina मत:mat नहीं:nahi नही:nahi मना:mana अवॉइड:avoid",
     "डालना:dalna डालो:dalna डालें:dalna डालिए:dalna डालिये:dalna",
     "चलता:chalta चलती:chalta चलते:chalta चलेगा:chalega चलेगी:chalega",
@@ -374,13 +375,13 @@ const NOT_A_FOOD = new Set([
   ...["food", "foods", "stuff", "things", "allergy", "allergies", "allergic", "about", "what"],
   // Hindi words that sit beside "allergy": "meri allergy", "kisi cheez se allergy".
   ...["ki", "ka", "ke", "ko", "koi", "kisi", "bhi", "hai", "mujhe", "muje", "hume", "mera"],
-  ...["meri", "mere", "cheez", "chiz", "isse", "usse", "ye", "yeh", "kuch"],
+  ...["meri", "mere", "cheez", "chiz", "isse", "usse", "ye", "yeh", "kuch", "dono", "teeno"],
 ]);
 
 /** Words that may sit between a food and its cue: "doodh bhi nahi chalta". */
 const PARTICLES = new Set([
   ...["se", "ka", "ki", "ke", "ko", "koi", "bhi", "to", "toh", "bilkul", "wala", "wali"],
-  ...["wale", "kuch", "mujhe", "muje", "hume", "humein", "hamein"],
+  ...["wale", "kuch", "mujhe", "muje", "hume", "humein", "hamein", "dono", "teeno"],
 ]);
 /** "moongfali mat dalna", "doodh nahi chalta", "ande nahi khati", "kaju mana hai". */
 const HINDI_AFTER =
@@ -391,6 +392,9 @@ const HINDI_BEFORE =
 /** "nahi hai" right after an allergy word says there is none. */
 const HINDI_NONE = /^(?:nahi|nahin|nhi|nai)(?: hai| he)?(?: ,|$)/;
 
+/** "moongfali aur jhinga dono se": both, or all three. */
+const EACH = new Set(["dono", "teeno"]);
+
 /**
  * What a Hindi cue beside this food says: avoid it, that there is no allergy, or nothing. Only
  * a few words either side are read, so a long message costs no more per food.
@@ -398,7 +402,7 @@ const HINDI_NONE = /^(?:nahi|nahin|nhi|nai)(?: hai| he)?(?: ,|$)/;
 function hindiCue(tokens: string[], { start, end, hindi }: Mention): "avoid" | "none" | null {
   const before = tokens.slice(Math.max(0, start - 6), start).join(" ");
   let at = end;
-  while (at < tokens.length && PARTICLES.has(tokens[at])) at += 1;
+  while (PARTICLES.has(tokens[at]) || (tokens[at] === "," && EACH.has(tokens[at + 1]))) at += 1;
   const rest = tokens.slice(at, at + 3).join(" ");
   if (/^(?:allergy|alergy|allergic)\b/.test(rest)) {
     // "peanut allergy" is for the English rules, which know their own denials.
@@ -409,7 +413,8 @@ function hindiCue(tokens: string[], { start, end, hindi }: Mention): "avoid" | "
   if (HINDI_AFTER.test(rest) || HINDI_BEFORE.test(before)) return "avoid";
   if (hindi && /^avoid\b/.test(rest)) return "avoid";
   // "allergy hai kaju se"
-  if (/(?:^| )allergy (?:hai|he)$/.test(before) && ["se", "ki"].includes(tokens[end])) {
+  const from = tokens[EACH.has(tokens[end]) ? end + 1 : end];
+  if (/(?:^| )allergy (?:hai|he)$/.test(before) && ["se", "ki"].includes(from)) {
     return "avoid";
   }
   if (hindi && ALLERGIC_TO.test(before)) {
@@ -421,7 +426,7 @@ function hindiCue(tokens: string[], { start, end, hindi }: Mention): "avoid" | "
 /** What may follow the last food of a Hindi list. */
 const AFTER_LIST = new Set([
   ...[",", "ke", "ki", "ka", "se", "aur", "ya", "and", "or", "mat", "nahi", "nahin", "nhi"],
-  ...["allergy", "mana", "hai"],
+  ...["allergy", "mana", "hai", "dono", "teeno", "nai", "avoid", "bilkul"],
 ]);
 
 /** "aur kaju ke" belongs to a list. "aur paneer tikka" goes on to order a dish. */
@@ -432,6 +437,24 @@ function endsThere(tokens: string[], end: number): boolean {
   return next === undefined || AFTER_LIST.has(next);
 }
 
+/** The words before these, leaving out any that may sit next to an allergen: "no added". */
+function wordsBefore(tokens: string[], start: number): string {
+  let at = start;
+  while (at > 0 && BETWEEN.has(tokens[at - 1])) at -= 1;
+  return tokens.slice(0, at).join(" ");
+}
+
+/** Whether the English words around these tokens say to avoid what they name. */
+function avoidsInEnglish(tokens: string[], start: number, end: number): boolean {
+  const before = wordsBefore(tokens, start);
+  const after = tokens.slice(end).join(" ");
+  if (NOT_A_PROBLEM.test(after)) return false;
+  if (ALLERGIC_TO.test(before)) return !DENIED.test(before.replace(ALLERGIC_TO, "").trim());
+  if (ALLERGY_AFTER.test(after)) return !DENIED.test(before);
+  if (AVOID_AFTER.test(after)) return !DENIED.test(before);
+  return AVOID_BEFORE.test(before) && !DENIED.test(before.replace(AVOID_BEFORE, "").trim());
+}
+
 /** Allergens named to be avoided, among those the catalog tracks. */
 function avoidedIn(tokens: string[], mentions: Mention[]): boolean[] {
   const accepted = mentions.map((mention) => {
@@ -439,18 +462,11 @@ function avoidedIn(tokens: string[], mentions: Mention[]): boolean[] {
     if (hindiCue(tokens, mention) === "avoid") return true;
     // A Hindi food word needs a Hindi cue: "no paneer" is not an allergy.
     if (hindi) return false;
-    let at = start;
-    while (at > 0 && BETWEEN.has(tokens[at - 1])) at -= 1;
-    const before = tokens.slice(0, at).join(" ");
-    const after = tokens.slice(end).join(" ");
-    if (NOT_A_PROBLEM.test(after)) return false;
     if (tokens.slice(start, end).some((token) => CONDITION.test(token))) {
-      return !DENIED.test(before);
+      const after = tokens.slice(end).join(" ");
+      return !NOT_A_PROBLEM.test(after) && !DENIED.test(wordsBefore(tokens, start));
     }
-    if (ALLERGIC_TO.test(before)) return !DENIED.test(before.replace(ALLERGIC_TO, "").trim());
-    if (ALLERGY_AFTER.test(after)) return !DENIED.test(before);
-    if (AVOID_AFTER.test(after)) return !DENIED.test(before);
-    return AVOID_BEFORE.test(before) && !DENIED.test(before.replace(AVOID_BEFORE, "").trim());
+    return avoidsInEnglish(tokens, start, end);
   });
 
   // Lists: "no peanuts, soy or dairy" forwards, "dairy, peanut and soy allergy" backwards.
@@ -477,6 +493,109 @@ function avoidedIn(tokens: string[], mentions: Mention[]): boolean[] {
   }
   return accepted;
 }
+
+/** Allergy words the catalog has no data on. This pass reads them only as members of a list. */
+const UNTRACKED = new Map([
+  ...[["sesame", "sesame"], ["til", "sesame"], ["तिल", "sesame"], ["celery", "celery"]],
+  ...[["mustard", "mustard"], ["sarson", "mustard"], ["सरसों", "mustard"], ["सरसो", "mustard"]],
+] as [string, string][]);
+
+const CONJUNCTIONS = ["aur", "ya", "and", "or", "nor", "plus"];
+/** What may join two items of a list: "til se aur jhinga se bhi", "peanuts and also sesame". */
+const LINKS = new Set([...CONJUNCTIONS, ",", "se", "ka", "ki", "ke", "bhi", "also", "any"]);
+/** Join only where the list began with the same word: "no sesame, no peanuts". */
+const REPEATED = new Set(["no", "without", "to"]);
+/** Never an item, so a list can't run through a cue. */
+const CUE_WORDS = new Set([
+  ...["bina", "avoid", "mat", "nahi", "nahin", "nhi", "nai", "mana"],
+  ...["without", "to"],
+]);
+/** A sentence with none of these and no Hindi food is read by the English cues alone. */
+const HINGLISH = new Set([
+  ...["aur", "ya", "se", "ka", "ki", "ke", "hai", "dono", "teeno"],
+  ...["bina", "mat", "nahi", "nahin", "nhi", "nai", "mana"],
+]);
+
+/**
+ * The known allergens in a list that is to be avoided: "no sesame or peanuts", "til, mirch aur
+ * jhinga se allergy hai". One cue, before or after, covers the whole list. An English cue
+ * covers only English names, so "no paneer or peanuts" is not about paneer. A word that names
+ * no allergen is never returned.
+ */
+function listedIn(
+  tokens: string[],
+  mentions: Mention[],
+  browsing: (start: number) => boolean,
+): Mention[] {
+  const hinglish =
+    mentions.some(({ hindi }) => hindi) || tokens.some((word) => HINGLISH.has(word));
+
+  const named = new Map(mentions.map((mention) => [mention.start, mention]));
+  const items: Mention[] = [];
+  for (let i = 0; i < tokens.length; ) {
+    const word = tokens[i];
+    const untracked = UNTRACKED.get(word);
+    const allergens = untracked ? [untracked] : [];
+    const hindi = !["sesame", "mustard", "celery"].includes(word);
+    const item = named.get(i) ?? { start: i, end: i + 1, allergens, hindi };
+    const skipped = LINKS.has(word) || NOT_A_FOOD.has(word) || CUE_WORDS.has(word);
+    if (item.allergens.length > 0 || !skipped) items.push(item);
+    i = item.end;
+  }
+
+  /** How two neighbouring items are joined, if they are. */
+  const link = (left: Mention, right: Mention) => {
+    const between = tokens.slice(left.end, right.start);
+    const opener = tokens[left.start - 1];
+    const joins = (word: string) => LINKS.has(word) || (REPEATED.has(word) && word === opener);
+    if (between.length === 0 || !between.every(joins)) return null;
+    if (between.some((word) => CONJUNCTIONS.includes(word))) return "and";
+    return between.includes(",") ? "comma" : null;
+  };
+  const isKnown = (item: Mention) => item.allergens.length > 0;
+
+  const found: Mention[] = [];
+  const take = (list: Mention[]) => {
+    if (list.length < 2) return;
+    // "bina moongfali aur paneer tikka" goes on to order a dish. An English list of English
+    // names, such as "no sesame or peanuts please", may be followed by anything.
+    const goesOn = (item: Mention) => {
+      const hindiList = tokens.slice(list[0].start, item.end).some((w) => w === "aur" || w === "ya");
+      return (item.hindi || !isKnown(item) || hindiList) && !endsThere(tokens, item.end);
+    };
+    while (list.length > 1 && goesOn(list[list.length - 1])) list.pop();
+    const span = { start: list[0].start, end: list[list.length - 1].end };
+    if (browsing(span.start)) return;
+    const cue = hinglish ? hindiCue(tokens, { ...span, allergens: [], hindi: true }) : null;
+    if (cue === "avoid") found.push(...list.filter(isKnown));
+    else if (cue === null && avoidsInEnglish(tokens, span.start, span.end)) {
+      found.push(...list.filter((item) => isKnown(item) && !item.hindi));
+    }
+  };
+
+  // Read backwards, because a comma joins other words only if an "aur" comes later.
+  let list: Mention[] = [];
+  let conjoined = false;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
+    const next = list[0];
+    const joint = next ? link(item, next) : null;
+    if (joint === "and" || (joint === "comma" && (conjoined || (isKnown(item) && isKnown(next))))) {
+      list.unshift(item);
+      conjoined ||= joint === "and";
+    } else {
+      take(list);
+      list = [item];
+      conjoined = false;
+    }
+  }
+  take(list);
+  return found;
+}
+
+/** "&", "/" and "as well as" join a list too. */
+const joined = (text: string) =>
+  text.replace(/&|\bas well as\b/g, " and ").replace(/\//g, " , ");
 
 /** Allergies the catalog has no data on, such as sesame. Only clear allergy wording counts. */
 function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
@@ -512,7 +631,7 @@ function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
     } else if (/^(?:allergy|allergies|intolerance)$/.test(token)) {
       // "til se koi allergy": the food is before the particles.
       let at = i - 1;
-      while (["se", "ka", "ki", "ke", "koi", "bhi"].includes(tokens[at])) at -= 1;
+      while (["se", "ka", "ki", "ke", "koi", "bhi", "dono", "teeno"].includes(tokens[at])) at -= 1;
       const none = at < i - 1 && HINDI_NONE.test(tokens.slice(i + 1, i + 4).join(" "));
       // A Devanagari word left as it was may be any word ("बहुत"), so it counts only as
       // "X से एलर्जी".
@@ -528,6 +647,7 @@ function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
 }
 
 const LIFT_VERB = /(?:^| )(?:remove|clear|forget|drop|lift|ignore|reset|cancel|delete)(?: the| my| that| this| those| all)?$/;
+const LIFT_WORD = /\b(?:remove|clear|forget|drop|lift|ignore|reset|cancel|delete)\b/;
 const LIFT_NOUN = /^(?:allergy|allergies|allergen|restriction|restrictions)\b/;
 const FINE_NOW = /^(?:is|are) (?:ok|okay|fine|allowed)(?: now| again| after all)\b/;
 const LIFT_ALL =
@@ -547,7 +667,8 @@ export function readAllergies(message: string): Allergies | null {
   const lift = new Set<string>();
   let liftAll = false;
 
-  for (const sentence of lower(romanized(message)).match(/[^.!?\n]+[.!?\n]*/g) ?? []) {
+  const text = joined(lower(romanized(message)));
+  for (const sentence of text.match(/[^.!?\n]+[.!?\n]*/g) ?? []) {
     const tokens: string[] = sentence.match(/[\p{L}\p{M}\p{N}]+|,/gu) ?? [];
     const asked = sentence.includes("?") && !POLITE.test(words(sentence).join(" "));
     const medical = MEDICAL.test(sentence);
@@ -583,18 +704,29 @@ export function readAllergies(message: string): Allergies | null {
     }
 
     // A question or a browse ("show me gluten free options") restricts nothing by itself.
+    const browsing = (start: number) => {
+      const clause = tokens.slice(tokens.lastIndexOf(",", start) + 1).filter((t) => t !== ",");
+      return !medical && (asked || isQuestion(clause));
+    };
     const avoided = avoidedIn(tokens, mentions);
     mentions.forEach(({ start, allergens }, i) => {
-      if (!avoided[i] || lifting.has(i)) return;
-      const clauseStart = tokens.lastIndexOf(",", start) + 1;
-      const question = asked || isQuestion(tokens.slice(clauseStart).filter((t) => t !== ","));
-      if (question && !medical) return;
+      if (!avoided[i] || lifting.has(i) || browsing(start)) return;
       for (const allergen of allergens) add.add(allergen);
     });
-    if (medical && !liftsAll && lifting.size === 0 && !/\b(?:remove|clear|forget|drop|lift)\b/.test(said)) {
-      // A Hindi food with no cue of its own is still read in "allergic to sesame and kaju".
-      const read = mentions.filter((found) => !found.hindi || hindiCue(tokens, found) !== null);
-      for (const word of otherAllergies(tokens, read)) add.add(HINDI_FOODS.get(word) ?? word);
+    if (!liftsAll && lifting.size === 0) {
+      // A clause that asks to lift adds nothing from its list. "Peanut and sesame allergy,
+      // remove the paneer" still names two allergies.
+      const lifts = clausesOf(sentence)
+        .map((clause) => clause.join(" "))
+        .some((clause) => LIFT_WORD.test(clause) && /\b(?:allerg|restriction)/.test(clause));
+      const listed = lifts ? [] : listedIn(tokens, mentions, browsing);
+      for (const { allergens } of listed) for (const allergen of allergens) add.add(allergen);
+      if (medical && !/\b(?:remove|clear|forget|drop|lift)\b/.test(said)) {
+        // A Hindi food with no cue of its own is still read in "allergic to sesame and kaju".
+        const read = mentions.filter((found) => !found.hindi || hindiCue(tokens, found) !== null);
+        const other = otherAllergies(tokens, [...read, ...listed]);
+        for (const word of other) add.add(HINDI_FOODS.get(word) ?? word);
+      }
     }
   }
 

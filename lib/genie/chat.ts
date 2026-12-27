@@ -304,7 +304,7 @@ async function converse(
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   /** Set when the model wrote a tool call out as text, which runs nothing. */
   let leaked = false;
-  const system = instructions(profile, budget, { cleared, live: liveNote(live) });
+  const system = instructions(profile, budget, { cleared, live: liveNote(live), now: ctx.now });
   const result = streamText({
     model,
     instructions: system,

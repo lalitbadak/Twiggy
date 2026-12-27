@@ -13,8 +13,8 @@ import { useGenieChat } from "./chat-provider";
 import { ToolTrace, traceLine } from "./tool-trace";
 
 const MAX_MESSAGE = 1000;
-/** Offered before the first message, to show that Hinglish works. */
-const STARTER = "300 ke andar kuch veg aur spicy dikhao";
+/** Offered before the first message: one shows Hinglish, one asks about the time of day. */
+const STARTERS = ["300 ke andar kuch veg aur spicy dikhao", "What's good right now?"];
 const SORRY = "Genie could not finish that. Please try again.";
 const CHECK = "Your cart and orders here show what actually happened.";
 const SLOW_DOWN = "Too many messages in a short time. Try again in a few minutes.";
@@ -296,14 +296,19 @@ export function GenieScreen() {
           </div>
         )}
         {messages.length === 0 && (
-          <button
-            type="button"
-            className="btn-ghost mt-3 self-start rounded-full text-xs"
-            disabled={busy}
-            onClick={() => ask(STARTER)}
-          >
-            {STARTER}
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {STARTERS.map((starter) => (
+              <button
+                key={starter}
+                type="button"
+                className="btn-ghost rounded-full text-xs"
+                disabled={busy}
+                onClick={() => ask(starter)}
+              >
+                {starter}
+              </button>
+            ))}
+          </div>
         )}
         <form onSubmit={send} className="mt-3 flex gap-2">
           <input

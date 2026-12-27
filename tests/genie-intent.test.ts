@@ -749,3 +749,116 @@ describe("odd input", () => {
     },
   );
 });
+
+describe("every allergen in a Hinglish list", () => {
+  it.each<[string, string[]]>([
+    ["til aur jhinga se allergy hai", ["sesame", "shellfish"]],
+    ["jhinga aur til se allergy hai", ["sesame", "shellfish"]],
+    ["sesame aur jhinga se allergy hai", ["sesame", "shellfish"]],
+    ["moongfali aur til ki allergy hai", ["peanut", "sesame"]],
+    ["sarson aur anda nahi chalta", ["egg", "mustard"]],
+    ["moongfali, mirch aur jhinga se allergy hai", ["peanut", "shellfish"]],
+    ["doodh, anda, jhinga se allergy hai", ["dairy", "egg", "shellfish"]],
+    ["moongfali se aur jhinga se allergy hai", ["peanut", "shellfish"]],
+    ["mujhe allergy hai kaju aur badam se", ["tree_nut"]],
+    ["mujhe allergy hai doodh aur anda se", ["dairy", "egg"]],
+    ["allergy hai til aur jhinga dono se", ["sesame", "shellfish"]],
+    ["doodh aur anda dono se allergy hai", ["dairy", "egg"]],
+    ["moongfali aur jhinga, dono se allergy hai", ["peanut", "shellfish"]],
+    ["bina mirch aur jhinga ke", ["shellfish"]],
+    ["bina moongfali aur til ke, paneer tikka add karo", ["peanut", "sesame"]],
+    ["paneer add karo aur jhinga se allergy hai", ["shellfish"]],
+    ["paneer tikka aur jhinga se allergy hai", ["shellfish"]],
+    ["तिल और झींगा से एलर्जी है", ["sesame", "shellfish"]],
+    ["तिल, मूंगफली और दूध से एलर्जी है", ["dairy", "peanut", "sesame"]],
+    ["मुझे तिल और झींगा दोनों से एलर्जी है", ["sesame", "shellfish"]],
+    ["सरसों और काजू मत डालना", ["mustard", "tree_nut"]],
+  ])("records all of %j", (message, expected) => {
+    const read = readAllergies(message);
+    expect(read?.add.toSorted()).toEqual(expected);
+    expect(read?.lift).toEqual([]);
+  });
+
+  it.each([
+    "paneer aur naan add karo",
+    "paneer aur naan, mirch mat dalna",
+    "paneer chahiye, mirch aur pyaaz mat dalna",
+    "moongfali aur jhinga se allergy nahi hai",
+    "moongfali aur jhinga chalta hai",
+    "moongfali aur til dikhao",
+    "til aur jhinga wala kuch dikhao",
+    "kya bina moongfali aur til ke kuch milega",
+    "aur, aur, aur se allergy nahi",
+  ])("records nothing for %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+
+  it("adds nothing to a request that lifts", () => {
+    expect(readAllergies("moongfali aur til ki allergy hata do")).toEqual({ add: [], lift: "all" });
+  });
+
+  it("leaves a denied English name recorded, as before", () => {
+    expect(readAllergies("peanut allergy nahi hai")).toEqual({ add: ["peanut"], lift: [] });
+  });
+
+  it.each(["til aur ", "moongfali, mirch aur ", "jhinga aur til se ", ", aur ", "allergy hai "])(
+    "reads a list as long as the chat takes, quickly: %j",
+    (unit) => {
+      const message = unit.repeat(MAX_MESSAGE).slice(0, MAX_MESSAGE);
+      const started = performance.now();
+      expect(() => readAllergies(message)).not.toThrow();
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(() => readAllergies(unit.repeat(2_000))).not.toThrow();
+    },
+  );
+});
+
+describe("every allergen in an English list", () => {
+  it.each<[string, string[]]>([
+    ["peanut and sesame allergy", ["peanut", "sesame"]],
+    ["sesame and peanut allergy", ["peanut", "sesame"]],
+    ["no sesame or peanuts", ["peanut", "sesame"]],
+    ["I have a peanut and sesame allergy", ["peanut", "sesame"]],
+    ["cant eat sesame, mustard or peanuts", ["mustard", "peanut", "sesame"]],
+    ["no sesame, no peanuts", ["peanut", "sesame"]],
+    ["peanut & sesame allergy", ["peanut", "sesame"]],
+    ["peanut/sesame allergy", ["peanut", "sesame"]],
+    ["allergic to sesame and also to peanuts", ["peanut", "sesame"]],
+    ["peanut and sesame free", ["peanut", "sesame"]],
+    ["peanut and sesame allergy, remove the paneer", ["peanut", "sesame"]],
+    ["no onion or peanuts", ["peanut"]],
+    ["no paneer or peanuts", ["peanut"]],
+    ["no peanuts and paneer tikka", ["peanut"]],
+  ])("records all of %j", (message, expected) => {
+    const read = readAllergies(message);
+    expect(read?.add.toSorted()).toEqual(expected);
+    expect(read?.lift).toEqual([]);
+  });
+
+  it.each([
+    "I love peanut and sesame chicken",
+    "no problem with peanut and sesame",
+    "peanut and sesame are not a problem",
+    "im not allergic to peanut and sesame",
+    "no, add the sesame and peanut chikki",
+    "do you have sesame or peanut chikki?",
+    "show me dishes without sesame or peanuts",
+    "no need to worry about peanuts or sesame",
+    "no spice and paneer",
+    "remove the peanut and sesame allergy",
+    "moongfali aur til allergy remove karo",
+  ])("records nothing for %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+
+  it.each(["peanut and sesame ", "no sesame, no peanuts ", "sesame & ", "nuts/", "no onion or "])(
+    "reads a list as long as the chat takes, quickly: %j",
+    (unit) => {
+      const message = unit.repeat(MAX_MESSAGE).slice(0, MAX_MESSAGE);
+      const started = performance.now();
+      expect(() => readAllergies(message)).not.toThrow();
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(() => readAllergies(unit.repeat(2_000))).not.toThrow();
+    },
+  );
+});
