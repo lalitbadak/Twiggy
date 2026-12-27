@@ -8,7 +8,7 @@ Three parts share one commerce engine:
 
 - **Twiggy Commerce API:** search, menus, carts, orders and a timed order-status simulator, seeded with 120 restaurants and 3,000 dishes.
 - **Remote MCP server** at `/mcp`: Streamable HTTP with no sessions, one bearer token per user, 12 typed tools.
-- **Genie:** a web chat agent on the same tools, with streaming replies, a visible tool trace and a live cart.
+- **Genie:** a web chat agent on the same tools, with streaming replies, a visible tool trace and a live cart. It takes Hinglish as well as English.
 
 The rules that matter are enforced in code, not by the model: diet, allergens, city, closed restaurants, stated budgets, a confirmation before every order and a second one above ₹2,000. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -208,7 +208,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 888 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 1008 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.
@@ -222,5 +222,5 @@ The end-to-end suite creates one temporary user and removes it. Genie's replies 
 - Genie's guard reads words, not meaning, so it sometimes asks for an extra "yes", for example when two restaurants sell a dish with the same name.
 - What Genie says in its own words, such as describing an order's status, is guided by the prompt and not checked by code.
 - Dishes are tagged with seven allergens, and `fish` is matched by dish name. For any other word there is no data, and the user has to accept that before ordering.
-- English first. Hinglish approvals and budgets are read in code, Hinglish replies depend on the model, and neither is covered by the eval.
+- English first. Hinglish approvals, budgets, allergies and two diet phrases are read in code. In Devanagari only allergy words and a plain yes are read, so an allergy is lifted in English or Roman letters. Hinglish replies depend on the model, and none of this is covered by the eval.
 - Not built: voice, group orders, preferences learned from past orders, pushed live tracking.

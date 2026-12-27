@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-27: Hinglish support
+
+- Genie reads Hinglish food words for allergens (`moongfali`, `doodh`, `gehu`, `anda` and others), only beside a cue such as `bina`, `mat dalna`, `nahi chalta`, `mana` or an allergy word. They are kept for the order like English ones. Ordering a paneer dish blocks nothing. `akhrot` and `pista` count as tree nuts.
+- The same words are read in Devanagari, with the same cues. A Devanagari word outside the list counts only as "X से एलर्जी". A message all in Devanagari can add an allergy and not lift one.
+- Fixed Hinglish sentences that lost an allergy or recorded a filler word: `peanut ki allergy hai` recorded "ki" and not peanut, and `doodh se koi allergy nahi hai` recorded "koi".
+- `bina pyaaz lehsun` and `sirf veg` narrow that message's searches and menus. They can only tighten the profile's diet, and are not carried to later messages or checked on a cart add.
+- Added three prompt lines: answer Hinglish in Roman-letter Hinglish, keep tool arguments in English, and change no rule for casual wording.
+- Added one Hinglish starter to the empty Genie chat.
+- REST, `/mcp`, the shared allergen table and `docs/SPEC.md` are unchanged.
+- Added 120 tests, including crash and timing checks on empty, Devanagari, emoji, symbol and very long input. The 888 earlier tests pass unchanged.
+- `typecheck`, `lint`, `test` (1008 passed) and `build` passed. The chip was run in Chromium against stubbed endpoints. No real model was called.
+- Committed and pushed.
+
 ## 2026-12-27: performance and accuracy fixes
 
 - Genie gives the search a query only when the user names a dish or a restaurant. Diet, allergy and meal words had matched nothing (#16, and the long search in #14).

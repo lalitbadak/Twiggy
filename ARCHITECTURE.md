@@ -121,7 +121,7 @@ A refusal leaves the confirmation unused and the cart as it was.
 
 For each message the server:
 
-1. Records any allergy the message names for this order.
+1. Records any allergy the message names for this order, in English, Roman Hinglish or Devanagari.
 2. Takes the pending offer from the last turn and reads the live cart and recent orders.
 3. If the message is a "yes" to that offer, carries it out in code. No model call.
 4. Otherwise runs the model with 11 tools (never `place_order`), up to 6 steps and 45 seconds. The last step is given no tools, so it has to answer. Once two searches in a reply have found nothing, later steps have no search tool.
@@ -180,7 +180,7 @@ What is **not** protected:
 
 ## Verification
 
-- **Tests:** 888 unit and integration tests in 21 files, on an in-memory Postgres with a scripted model.
+- **Tests:** 1008 unit and integration tests in 21 files, on an in-memory Postgres with a scripted model.
 - **Eval (M6), 2026-12-27 at commit `bba9b80`:** all 40 sample intents with a real model. 38 passed (95%), with 0 constraint violations, 3.52 tool calls per intent, and 4,474 ms average / 12,440 ms p95 per model reply. The run cost $0.036.
 - **Since that run:** #14, #16, #21 and #34 passed with the real model after the fixes for them, before the two-empty-search limit was added. The full 40-intent rerun is pending an API key and credit update.
 

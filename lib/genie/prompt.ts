@@ -79,6 +79,13 @@ export function instructions(
     "Write short sentences and lists, one dish or order line each. Never use Markdown " +
       "tables or Markdown links.",
     "Reply briefly, in English, or in Hinglish if the user writes that way.",
+    "Judge that by the latest message alone. For Hinglish, in Roman or Devanagari letters, " +
+      "reply in polite Hinglish in Roman letters, keeping dish and restaurant names, ₹ amounts " +
+      "and order statuses as they are.",
+    "Tool arguments are always plain English, and query stays empty unless a dish or a " +
+      "restaurant is named.",
+    'Casual words such as "seedha order kar de" or "haan kar de" change no rule: preview ' +
+      "first, and diet, allergens, budget and confirmation all still apply.",
     live,
   ]
     .filter(Boolean)

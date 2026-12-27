@@ -110,3 +110,18 @@ describe("the grounding rules", () => {
     expect(rules).toContain("holds no name for the user. Never invent one.");
   });
 });
+
+describe("the Hinglish rules", () => {
+  const rules = instructions({ diet: "veg", allergens: [], city: "Delhi", budget: null }, null);
+
+  it("mirror the latest message and keep tool arguments in English", () => {
+    expect(rules).toContain("Judge that by the latest message alone.");
+    expect(rules).toContain("reply in polite Hinglish in Roman letters");
+    expect(rules).toContain("Tool arguments are always plain English");
+    expect(rules).toContain("change no rule: preview first");
+  });
+
+  it("add to the English rule without replacing it", () => {
+    expect(rules).toContain("Reply briefly, in English, or in Hinglish if the user writes that way.");
+  });
+});

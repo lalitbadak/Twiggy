@@ -13,6 +13,8 @@ import { useGenieChat } from "./chat-provider";
 import { ToolTrace, traceLine } from "./tool-trace";
 
 const MAX_MESSAGE = 1000;
+/** Offered before the first message, to show that Hinglish works. */
+const STARTER = "300 ke andar kuch veg aur spicy dikhao";
 const SORRY = "Genie could not finish that. Please try again.";
 const CHECK = "Your cart and orders here show what actually happened.";
 const SLOW_DOWN = "Too many messages in a short time. Try again in a few minutes.";
@@ -236,12 +238,17 @@ export function GenieScreen() {
     if (refusal.code === "UNAUTHORIZED") fullLoad("/login");
   }, [refusal.code]);
 
+  /** The one way a message leaves: the box and the starter both use it. */
+  function ask(message: string) {
+    if (message && !busy) void sendMessage({ text: message });
+  }
+
   function send(event: SubmitEvent) {
     event.preventDefault();
     const message = text.trim();
     if (!message || busy) return;
     setText("");
-    void sendMessage({ text: message });
+    ask(message);
   }
 
   const active = orders.data?.orders.find(
@@ -287,6 +294,16 @@ export function GenieScreen() {
               Dismiss
             </button>
           </div>
+        )}
+        {messages.length === 0 && (
+          <button
+            type="button"
+            className="btn-ghost mt-3 self-start rounded-full text-xs"
+            disabled={busy}
+            onClick={() => ask(STARTER)}
+          >
+            {STARTER}
+          </button>
         )}
         <form onSubmit={send} className="mt-3 flex gap-2">
           <input

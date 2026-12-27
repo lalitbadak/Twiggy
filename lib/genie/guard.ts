@@ -15,6 +15,7 @@ import {
   namesDish,
   namesInOrder,
   namesNothing,
+  readDiet,
   pointsOnly,
   readOrdinal,
   readSwap,
@@ -330,6 +331,7 @@ export function createTurn(options: {
 }) {
   const { ctx, requestId, message, shown, budget, cleared = false, previous } = options;
   const { avoid = [] } = options;
+  const diet = readDiet(message);
   const swap = readSwap(message);
   const asks = (change: "add" | "remove" | "clear") => clausesAsking(message, change).length > 0;
   /** The message trades one thing for another, so neither half may happen without the other. */
@@ -518,10 +520,14 @@ export function createTurn(options: {
 
   async function handle(tool: Tool, asked: Input): Promise<object> {
     let input = asked;
-    // Whether or not the model passed them, this order's allergens are left out of what it sees.
-    if (avoid.length > 0 && ["search_restaurants", "get_menu"].includes(tool.name)) {
-      const passed = (asked.exclude_allergens as string[] | undefined) ?? [];
-      input = { ...asked, exclude_allergens: [...new Set([...avoid, ...passed])].slice(0, 20) };
+    // Whether or not the model passed them, this order's allergens are left out of what it sees,
+    // and so is what a diet asked for in Hinglish rules out.
+    if (["search_restaurants", "get_menu"].includes(tool.name)) {
+      if (avoid.length > 0) {
+        const passed = (asked.exclude_allergens as string[] | undefined) ?? [];
+        input = { ...input, exclude_allergens: [...new Set([...avoid, ...passed])].slice(0, 20) };
+      }
+      if (diet) input = { ...input, diet: asked.diet === "jain" ? "jain" : diet };
     }
     if (tool.name === "preview_order") {
       if (held.length > 0 || staged.length > 0) {

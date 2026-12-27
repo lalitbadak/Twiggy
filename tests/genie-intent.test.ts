@@ -7,6 +7,7 @@ import {
   namesInOrder,
   readAllergies,
   readApproval,
+  readDiet,
   readOrdinal,
   readSwap,
   wantsPreview,
@@ -16,6 +17,7 @@ import {
   words,
   type Change,
 } from "@/lib/genie/intent";
+import { MAX_MESSAGE } from "@/lib/genie/http";
 import { genieModel } from "@/lib/genie/model";
 
 describe("isCleanYes", () => {
@@ -572,4 +574,178 @@ describe("a place in a list (DEF-05)", () => {
     const names = ["Idli Sambar", "Masala Dosa (Regular)", "Mysore Masala Dosa"];
     expect(namesInOrder(said, names)).toEqual(["mysore masala dosa", "idli sambar"]);
   });
+});
+
+describe("Hinglish allergies", () => {
+  it.each([
+    ["moongfali se allergy hai", ["peanut"]],
+    ["mujhe mungfali ki allergy hai", ["peanut"]],
+    ["moongfali allergy hai", ["peanut"]],
+    ["peanut ki allergy hai", ["peanut"]],
+    ["bina moongfali ke", ["peanut"]],
+    ["singdana mat dalna", ["peanut"]],
+    ["sing dana se allergy", ["peanut"]],
+    ["doodh nahi chalta", ["dairy"]],
+    ["dudh bhi bilkul nahi chalta", ["dairy"]],
+    ["dahi mat daalo", ["dairy"]],
+    ["bina paneer ke", ["dairy"]],
+    ["avoid makkhan", ["dairy"]],
+    ["ghee mana hai", ["dairy"]],
+    ["main malai nahi khata", ["dairy"]],
+    ["kaju aur badam se allergy hai", ["tree_nut"]],
+    ["allergy hai kaju se", ["tree_nut"]],
+    ["gehu ki allergy", ["gluten"]],
+    ["atta mat dalo", ["gluten"]],
+    ["bina maida ke", ["gluten"]],
+    ["ande nahi khati", ["egg"]],
+    ["jhinga aur machli nahi chalta", ["shellfish", "fish"]],
+    ["bina moongfali aur kaju ke kuch dikhao", ["peanut", "tree_nut"]],
+    ["allergic to sesame and moongfali", ["sesame", "peanut"]],
+    ["mere dost ko moongfali se allergy hai", ["peanut"]],
+    ["til ki allergy hai", ["til"]],
+    ["akhrot se allergy hai", ["tree_nut"]],
+    ["pista mat dalna", ["tree_nut"]],
+    ["mujhe pista ki allergy hai", ["tree_nut"]],
+  ])("records %j", (message, add) => {
+    expect(readAllergies(message)).toEqual({ add, lift: [] });
+  });
+
+  it.each([
+    "ek paneer tikka add kar do",
+    "paneer wala kuch dikhao",
+    "paneer tikka mat dalna",
+    "bina mirch wala paneer add karo",
+    "paneer nahi mila abhi tak",
+    "doodh chalta hai",
+    "matter paneer add karo",
+    "standard thali lao",
+    "paneer is ok now",
+    "no paneer please",
+    "rice without ghee",
+    "bina pyaaz lehsun paneer tikka dikhao",
+    "moongfali se allergy nahi hai",
+    "mujhe doodh se koi allergy nahi hai",
+    "meri allergy hai",
+    "pista kulfi chahiye",
+  ])("records nothing for %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+
+  it.each([
+    "paneer tikka chahiye, bina moongfali ke",
+    "bina moongfali, paneer tikka add karo",
+    "bina moongfali aur paneer tikka add karo",
+    "bina moongfali aur paneer bhi add karo",
+    "bina moongfali aur paneer ke sath dosa",
+  ])("blocks peanuts and not the paneer asked for: %j", (message) => {
+    expect(readAllergies(message)).toEqual({ add: ["peanut"], lift: [] });
+  });
+
+  it("lifts with the same words as an English allergy", () => {
+    expect(readAllergies("remove moongfali allergy")?.lift).toContain("peanut");
+    expect(readAllergies("remove the doodh restriction")?.lift).toContain("dairy");
+  });
+});
+
+describe("Devanagari allergies", () => {
+  it.each([
+    ["मुझे मूंगफली से एलर्जी है", ["peanut"]],
+    ["मूँगफली की एलर्जी है", ["peanut"]],
+    ["सिंग दाना से एलर्जी है", ["peanut"]],
+    ["मूंगफली से एलर्जिक हूं", ["peanut"]],
+    ["मुझे पीनट एलर्जी है", ["peanut"]],
+    ["peanut की एलर्जी है", ["peanut"]],
+    ["दूध नहीं चलता", ["dairy"]],
+    ["बिना पनीर के", ["dairy"]],
+    ["अंडा मत डालना", ["egg"]],
+    ["काजू और बादाम से एलर्जी है", ["tree_nut"]],
+    ["अखरोट से एलर्जी है", ["tree_nut"]],
+    ["पिस्ता मत डालना", ["tree_nut"]],
+    ["गेहूँ से एलर्जी है।", ["gluten"]],
+    ["मछली मना है", ["fish"]],
+    ["तिल से एलर्जी है", ["तिल"]],
+    ["मुझे मूंगफली से एलर्जी है। पनीर टिक्का ऐड करो", ["peanut"]],
+    ["पनीर टिक्का चाहिए, बिना मूंगफली के", ["peanut"]],
+    ["बिना मूंगफली और पनीर टिक्का ऐड करो", ["peanut"]],
+  ])("records %j", (message, add) => {
+    expect(readAllergies(message)).toEqual({ add, lift: [] });
+  });
+
+  it.each([
+    "एक पनीर टिक्का ऐड कर दो",
+    "पनीर टिक्का मत डालना",
+    "पनीर टिक्का चाहिए",
+    "दूध चलता है",
+    "क्या पनीर है?",
+    "दूध से कोई एलर्जी नहीं है",
+    "मुझे एलर्जी है",
+    "मुझे बहुत एलर्जी है",
+    "मुझे फूड एलर्जी है",
+    "धूल से एलर्जी है",
+    "खाने की चीज़ों से एलर्जी है",
+  ])("records nothing for %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+
+  it("can add an allergy and never lift one", () => {
+    expect(readAllergies("मूंगफली की एलर्जी हटा दो")).toEqual({ add: ["peanut"], lift: [] });
+  });
+});
+
+describe("a diet asked for in Hinglish", () => {
+  it.each([
+    ["bina pyaaz lehsun", "jain"],
+    ["bina pyaz lasun wala khana", "jain"],
+    ["bina lehsun aur pyaaz", "jain"],
+    ["pyaaz lehsun mat dalna", "jain"],
+    ["sirf veg dikhao", "veg"],
+    ["shuddh shakahari khana", "veg"],
+    ["sirf veg nahi chahiye", null],
+    ["sirf non veg", null],
+    ["bina pyaaz", null],
+    ["show me veg options", null],
+  ])("reads %j as %s", (message, diet) => {
+    expect(readDiet(message)).toBe(diet);
+  });
+});
+
+describe("odd input", () => {
+  const readers = [
+    readAllergies,
+    readDiet,
+    wantsPreview,
+    readSwap,
+    (message: string) => readApproval(message, "order"),
+    (message: string) => readBudget(message, null),
+    (message: string) => clausesAsking(message, "add"),
+  ];
+
+  it.each([
+    ["nothing", ""],
+    ["spaces", "   \n\t "],
+    ["symbols", "!!! ??? ,,, ... \u0000 <script>${}[]()*+^|\\"],
+    ["Devanagari", "मुझे मूंगफली से एलर्जी है। बिना प्याज़ लहसुन!"],
+    ["emoji", "🥜🚫 allergy 🍕🍕🍕"],
+    ["a very long word", "a".repeat(20_000)],
+    ["repeated cues", "bina ".repeat(1_000)],
+    ["repeated fillers", "bina " + "koi ".repeat(4_000) + "x"],
+    ["repeated foods", "moongfali aur ".repeat(300)],
+    ["repeated particles", "moongfali " + "ki ".repeat(4_000)],
+    ["half a diet", "bina pyaaz ".repeat(500)],
+    ["repeated Devanagari", "मूंगफली से एलर्जी ".repeat(300)],
+    ["a very long Devanagari word", "म".repeat(20_000)],
+    ["repeated dandas and joiners", "।\u200d".repeat(5_000)],
+  ])("is read without a crash: %s", (_name, message) => {
+    for (const read of readers) expect(() => read(message)).not.toThrow();
+  });
+
+  it.each(["peanut allergy ", "x se allergy ", "मूंगफली से एलर्जी ", "paneer aur ", ", "])(
+    "reads the longest message the chat takes quickly: %j",
+    (unit) => {
+      const message = unit.repeat(MAX_MESSAGE).slice(0, MAX_MESSAGE);
+      const started = performance.now();
+      for (const read of readers) read(message);
+      expect(performance.now() - started).toBeLessThan(1_000);
+    },
+  );
 });
