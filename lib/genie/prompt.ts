@@ -1,5 +1,18 @@
 import type { ProfileData } from "../commerce/profile";
 
+/** Added on the last step of a reply, which is given no tools. */
+export const LAST_STEP =
+  "No more tool calls are possible for this message. Answer the user now from the results " +
+  "above: say what you found, or plainly that nothing matched, and what is still not done. " +
+  "Don't say you will look again. Write plain sentences, never a tool call.";
+
+/** Added once searches have found nothing twice in a reply, and search is withdrawn. */
+export const NO_MORE_SEARCHES =
+  "Two searches for this message found nothing, so don't search again. Answer from the " +
+  "results above: say plainly what wasn't found, name anything that did match as a " +
+  "different option, and still do whatever else the user asked for. Don't say you will " +
+  "look again. Never write a tool call out as words.";
+
 /** The rules in here are also enforced in code (guard.ts). The prompt only makes it smoother. */
 export function instructions(
   { diet, allergens, city, budget }: ProfileData,
@@ -12,6 +25,8 @@ export function instructions(
     `The user's profile: diet ${diet}; allergens ${allergens.join(", ") || "none"}; city ` +
       `${city}; usual budget ${budget ? `₹${budget}` : "not set"}.`,
     "The app enforces the diet, allergens and city. Never suggest a way around them.",
+    "That profile is current and already applied, so don't call get_profile. Call it only " +
+      "to read the profile again after the user says they changed it.",
     "Judge diet and allergens only from the data flags: veg_type or is_veg, jain_friendly or " +
       "is_jain, and allergens. Never work them out from a dish's name or from ingredients you " +
       "assume it has: a dish flagged jain friendly is fine for a Jain diet. If the data " +
@@ -47,6 +62,11 @@ export function instructions(
     "Set accept_unchecked_allergens only after the user agrees.",
     "To swap dishes, call remove_from_cart and add_to_cart together.",
     "Search by one dish name or one restaurant name. Never put both in one query.",
+    "Give search_restaurants a query only when the user names a dish or a restaurant. Words " +
+      "for a diet, an allergy or a meal, such as jain, gluten free or dinner, match nothing " +
+      "there: leave query out. Put a diet the user asks for in diet, an allergen in " +
+      "exclude_allergens and a cuisine in cuisine. The profile's own diet and allergens " +
+      "are applied either way.",
     "Reuse the restaurant and dish ids already given in this chat or in the live state " +
       "instead of searching again.",
     "Never say something was added, changed, ordered or cancelled unless a tool result in " +

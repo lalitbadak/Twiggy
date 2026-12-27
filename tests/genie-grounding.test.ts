@@ -95,6 +95,17 @@ describe("the grounding rules", () => {
     expect(rules).toContain("Never use Markdown tables or Markdown links.");
   });
 
+  it("searches without a query for diet and meal words, keeping any filter asked for", () => {
+    expect(rules).toContain("a query only when the user names a dish or a restaurant");
+    expect(rules).toContain("leave query out");
+    expect(rules).toContain("Put a diet the user asks for in diet, an allergen in exclude_allergens");
+  });
+
+  it("does not ask for the profile it already has", () => {
+    expect(rules).toContain("already applied, so don't call get_profile");
+    expect(rules).toContain("after the user says they changed it");
+  });
+
   it("forbids inventing a name for the user", () => {
     expect(rules).toContain("holds no name for the user. Never invent one.");
   });

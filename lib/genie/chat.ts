@@ -30,13 +30,15 @@ import {
 } from "./guard";
 import { readAllergies, readApproval, words, type Approval } from "./intent";
 import { cartLine, liveNote, readLive, type Live } from "./live";
-import { instructions } from "./prompt";
+import { instructions, LAST_STEP, NO_MORE_SEARCHES } from "./prompt";
 import { saveMemory, takeMemory, type Pending, type ShownDish, type Taken } from "./state";
 
 export const MAX_STEPS = 6;
+/** Searches that may find nothing in one reply before the search tool is withdrawn. */
+export const MAX_EMPTY_SEARCHES = 2;
 export const MAX_HISTORY = 20;
 const TIMEOUT_MS = 45_000;
-const MAX_OUTPUT_TOKENS = 800;
+export const MAX_OUTPUT_TOKENS = 1500;
 const SORRY = "Genie could not finish that. Please try again.";
 
 const CUT_OFF =
@@ -46,6 +48,15 @@ const MOVED = "Nothing was changed. Your cart or profile changed after I asked."
 export const NO_REPLY =
   "I couldn't finish that answer. Check your cart and orders for anything that changed, or " +
   "ask me for something more specific.";
+
+/** A search's answer with no restaurant in it. No other tool's answer has this count. */
+const foundNothing = (output: unknown) =>
+  (output as { total_restaurants?: number } | null)?.total_restaurants === 0;
+
+/** A tool call written out as words, which a model may do on a step that lacks a tool. */
+const CALL_AS_TEXT = new RegExp(
+  `\\b(?:${MODEL_TOOLS.map((definition) => definition.name).join("|")})\\s*\\(`,
+);
 
 /** How a provider's tool call looks when it arrives as text instead of as a call. */
 const MARKUP = [
@@ -293,12 +304,28 @@ async function converse(
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   /** Set when the model wrote a tool call out as text, which runs nothing. */
   let leaked = false;
+  const system = instructions(profile, budget, { cleared, live: liveNote(live) });
   const result = streamText({
     model,
-    instructions: instructions(profile, budget, { cleared, live: liveNote(live) }),
+    instructions: system,
     messages: modelMessages(options, shown),
     tools,
     stopWhen: [isStepCount(MAX_STEPS), () => turn.finished || leaked],
+    prepareStep: ({ steps, stepNumber }) => {
+      // The last step gets no tools, so a reply can't end on a search it has no step left to
+      // read. A tool called without being offered, there or below, is not run.
+      if (stepNumber === MAX_STEPS - 1) {
+        return { activeTools: [], instructions: `${system}\n${LAST_STEP}` };
+      }
+      const results = steps.flatMap((step) => step.toolResults);
+      const empty = results.filter((result) => foundNothing(result.output)).length;
+      if (empty < MAX_EMPTY_SEARCHES) return undefined;
+      // Only the search goes, so whatever else the message asked for can still be done.
+      return {
+        activeTools: Object.keys(tools).filter((name) => name !== "search_restaurants"),
+        instructions: `${system}\n${NO_MORE_SEARCHES}`,
+      };
+    },
     abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     maxRetries: 1,
@@ -320,6 +347,24 @@ async function converse(
     if (capped) explanation += delta;
     writer.write({ type: "text-delta", id, delta });
   };
+  let steps = 0;
+  let emptySearches = 0;
+  /** Set on a step that lacks a tool. Its words are held until they can be checked. */
+  let checking = false;
+  const heldWords = new Map<string, string>();
+  /** The latest step wrote a call out as words. */
+  let wroteCall = false;
+  const emit = (id: string, delta: string) => {
+    if (!checking) speak(id, delta);
+    else heldWords.set(id, (heldWords.get(id) ?? "") + delta);
+  };
+  const release = (id: string) => {
+    const words = heldWords.get(id);
+    if (words === undefined) return;
+    heldWords.delete(id);
+    if (CALL_AS_TEXT.test(words)) wroteCall = true;
+    else speak(id, words);
+  };
   const chunks = toUIMessageStream({
     stream: result.stream,
     sendStart: false,
@@ -340,6 +385,12 @@ async function converse(
       // Once a change is held, what the model says about it is dropped: the app asks instead.
       if (output?.held === true) holding = true;
       if (output?.code === "OVER_BUDGET") capped = true;
+      if (foundNothing(chunk.output)) emptySearches += 1;
+    }
+    if (chunk.type === "start-step") {
+      steps += 1;
+      checking = steps === MAX_STEPS || emptySearches >= MAX_EMPTY_SEARCHES;
+      wroteCall = false;
     }
     if (chunk.type === "text-start" && holding) muted.add(chunk.id);
     const isText =
@@ -348,13 +399,19 @@ async function converse(
     if (chunk.type === "text-delta") {
       const screened = screen((tails.get(chunk.id) ?? "") + chunk.delta);
       tails.set(chunk.id, screened.held);
-      speak(chunk.id, screened.clear);
+      emit(chunk.id, screened.clear);
       leaked = screened.leaked;
       // Nothing from the marker on is shown, so the part it was in is closed here.
-      if (leaked) writer.write({ type: "text-end", id: chunk.id });
+      if (leaked) {
+        release(chunk.id);
+        writer.write({ type: "text-end", id: chunk.id });
+      }
       continue;
     }
-    if (chunk.type === "text-end") speak(chunk.id, tails.get(chunk.id) ?? "");
+    if (chunk.type === "text-end") {
+      emit(chunk.id, tails.get(chunk.id) ?? "");
+      release(chunk.id);
+    }
     writer.write(chunk);
   }
 
@@ -378,7 +435,7 @@ async function converse(
     .filter(Boolean)
     .join(" ");
   if (closing) say(writer, closing);
-  else if (!reply.trim()) say(writer, NO_REPLY);
+  else if (!reply.trim() || wroteCall) say(writer, NO_REPLY);
 }
 
 export function genieReply(options: ReplyOptions) {

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-27: performance and accuracy fixes
+
+- Genie gives the search a query only when the user names a dish or a restaurant. Diet, allergy and meal words had matched nothing (#16, and the long search in #14).
+- The last of the 6 model steps gets no tools, so a reply cannot end mid-search (#34). A tool call written as words on that step is not shown. Updated `docs/SPEC.md` and `ARCHITECTURE.md`.
+- The output limit is 1,500 tokens a step, up from 800 (#14 and #21 were cut off). Updated `docs/SPEC.md`.
+- Genie is told the profile is already in its context, so it does not call `get_profile` to read it.
+- After two searches in a reply find nothing, later steps have no search tool and Genie is told to answer. The other tools stay. A search written out as words there is not shown.
+- Added 13 tests. 10 fail without the fix they cover; the other 3 are controls. The test count in `README.md` and `ARCHITECTURE.md` is now 888.
+- `typecheck`, `lint`, `test` (888 passed) and `build` passed.
+- Real model, in-memory database: the last step answered properly in 8 of 8 runs, and #14, #16, #21 and #34 passed (#16 and #34 failed before). These runs came before the two-search limit, which has been tested only with a scripted model.
+- The full 40-intent rerun did not finish: from intent #12 the model provider refused requests for lack of credit. It is pending an API key and credit update. `docs/eval-results.json` still holds the run at `bba9b80`.
+- Committed and pushed, with the entry below.
+
 ## 2026-12-27: deployed build verified, eval rerun, performance audit
 
 - Pushed `bba9b80`. The live site serves it.

@@ -20,7 +20,8 @@ import { buildRules, dishBlocks } from "@/lib/commerce/safety";
 import type { CommerceContext, Diet } from "@/lib/commerce/types";
 import type { Db } from "@/lib/db";
 import { dishes, genieState, restaurants, users } from "@/lib/db/schema";
-import { MAX_STEPS, NO_REPLY } from "@/lib/genie/chat";
+import { MAX_OUTPUT_TOKENS, MAX_STEPS, NO_REPLY } from "@/lib/genie/chat";
+import { LAST_STEP, NO_MORE_SEARCHES } from "@/lib/genie/prompt";
 import { saysName, words } from "@/lib/genie/intent";
 import {
   createCatalogDb,
@@ -1839,6 +1840,112 @@ describe("the dishes named before a change of city (F-08)", () => {
 
   it("are forgotten once it changes", async () => {
     expect(await namedAfter({ city: "Pune" })).not.toContain("[Dishes named above:");
+  });
+});
+
+describe("the last step of a reply", () => {
+  const look: ToolCall = ["view_cart", {}];
+  const looking = Array.from({ length: MAX_STEPS - 1 }, () => ({ calls: [look] }));
+  /** The instructions are the first message of what the model is sent. */
+  const told = (call: { prompt: unknown[] }) => JSON.stringify(call.prompt[0]);
+  const marker = JSON.stringify(LAST_STEP).slice(1, -1);
+
+  it("gets no tools and is told to answer, so the reply does not end mid-search", async () => {
+    const model = scripted(...looking, { text: "Nothing under ₹150 matched." });
+    const reply = await send(await signIn(), "a dessert under 150", { model });
+    const calls = model.doStreamCalls;
+    expect(calls).toHaveLength(MAX_STEPS);
+    for (const earlier of calls.slice(0, -1)) {
+      expect(earlier.tools).toHaveLength(11);
+      expect(told(earlier)).not.toContain(marker);
+    }
+    expect(calls.at(-1)!.tools ?? []).toEqual([]);
+    expect(told(calls.at(-1)!)).toContain(marker);
+    expect(reply.text).toContain("Nothing under ₹150 matched.");
+  });
+
+  it("runs nothing the model calls there anyway, and shows no error", async () => {
+    const who = await signIn();
+    const model = scripted(...looking, { calls: [["add_to_cart", { dish_id: DOSA }]] });
+    const reply = await send(who, "add a mysore masala dosa", { model });
+    expect((await holdings(who)).cart).toEqual([]);
+    expect(reply.raw).not.toContain('"type":"error"');
+    expect(reply.text).toBe(NO_REPLY);
+  });
+
+  it("does not show a tool call the model writes out as words there", async () => {
+    const written = ["Let me try. search_restau", 'rants(max_price=150, sort="rating")'];
+    const model = scripted(...looking, { text: written });
+    const reply = await send(await signIn(), "a dessert under 150", { model });
+    expect(reply.text).toBe(NO_REPLY);
+    expect(reply.raw).not.toContain("max_price=150");
+    expect(reply.raw).not.toContain('"type":"error"');
+  });
+
+  it("shows an earlier step's words as they are written", async () => {
+    const model = scripted({ text: "search_restaurants(x)", calls: [look] }, { text: "Done." });
+    const reply = await send(await signIn(), "what's in my cart?", { model });
+    expect(reply.text).toContain("search_restaurants(x)");
+  });
+
+  it("caps each step's reply at 1,500 tokens", async () => {
+    const reply = await send(await signIn(), "hello");
+    expect(MAX_OUTPUT_TOKENS).toBe(1500);
+    expect(reply.model.doStreamCalls[0].maxOutputTokens).toBe(1500);
+  });
+});
+
+describe("searches that find nothing", () => {
+  const search = (query: string): ToolCall => ["search_restaurants", { query }];
+  const twice = [{ calls: [search("zzqx")] }, { calls: [search("qqvz")] }];
+  const marker = JSON.stringify(NO_MORE_SEARCHES).slice(1, -1);
+  const offered = (call: { tools?: { name: string }[] }) => call.tools!.map((tool) => tool.name);
+
+  it("withdraw the search after the second, so Genie answers", async () => {
+    const model = scripted(...twice, { text: "I found no such dish." });
+    const reply = await send(await signIn(), "find me some sushi", { model });
+    expect(reply.outputs).toMatchObject([{ total_restaurants: 0 }, { total_restaurants: 0 }]);
+    const [first, second, third] = model.doStreamCalls;
+    for (const earlier of [first, second]) expect(offered(earlier)).toContain("search_restaurants");
+    expect(offered(third)).toHaveLength(10);
+    expect(offered(third)).not.toContain("search_restaurants");
+    expect(JSON.stringify(third.prompt[0])).toContain(marker);
+    expect(reply.text).toContain("I found no such dish.");
+  });
+
+  it("leave the search after only one", async () => {
+    const model = scripted({ calls: [search("zzqx")] }, { calls: [search("dosa")] });
+    await send(await signIn(), "find me some sushi", { model });
+    expect(offered(model.doStreamCalls[2])).toContain("search_restaurants");
+  });
+
+  it("run no third search, even if the model asks for one", async () => {
+    const model = scripted(...twice, { calls: [search("dosa")] }, { text: "Nothing matched." });
+    const reply = await send(await signIn(), "find me some sushi", { model });
+    expect(reply.outputs).toHaveLength(2);
+    expect(reply.raw).not.toContain('"type":"error"');
+    expect(reply.text).toContain("Nothing matched.");
+  });
+
+  it("leave the rest of the request to be done", async () => {
+    const who = await signIn();
+    const model = scripted(...twice, { calls: [["add_to_cart", { dish_id: DOSA }]] });
+    await send(who, "add a mysore masala dosa and find me some sushi", { model });
+    expect((await holdings(who)).cart).toEqual([`${DOSA} x1`]);
+  });
+
+  it("do not let a search written out as words be shown", async () => {
+    const model = scripted(...twice, { text: 'search_restaurants(query="maki")' });
+    const reply = await send(await signIn(), "find me some sushi", { model });
+    expect(reply.text).toBe(NO_REPLY);
+    expect(reply.raw).not.toContain("maki");
+  });
+
+  it("add no apology when a later step answers properly", async () => {
+    const written = { text: "search_restaurants(x)", calls: [["view_cart", {}] as ToolCall] };
+    const model = scripted(...twice, written, { text: "Nothing matched." });
+    const reply = await send(await signIn(), "find me some sushi", { model });
+    expect(reply.text).toBe("Nothing matched.");
   });
 });
 

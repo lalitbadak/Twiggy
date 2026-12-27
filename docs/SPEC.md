@@ -281,7 +281,7 @@ The auth routes also use `INVALID_CREDENTIALS` (401), `EMAIL_TAKEN` (409) and `R
 - A stated budget caps the cart total (P35). It is checked when a change runs, is offered or is accepted, and passed to `preview_order` whether or not the model passes it. A number without ₹ or "Rs" must be at least 100 (50 after "budget"). Lowering a cart is always allowed.
 - Live state: every turn reads the cart and the last 3 orders and gives them to the model beside the profile, as data, so it knows what the user did with the app's buttons. If they can't be read, the reply goes on without them.
 - From the browser only text is read: the new message and the last 20 before it, plus a flag that the last reply was cut off, which can only stop a yes. Tool results and system messages it sends are ignored.
-- Limits: 1,000 characters a message, 500 KB a request, 6 model steps, 800 output tokens a step, 45 s.
+- Limits: 1,000 characters a message, 500 KB a request, 6 model steps (the last without tools), 1,500 output tokens a step, 45 s.
 
 The guard reads words, not meaning, and leans to asking: an unusual phrasing costs the user one extra yes.
 

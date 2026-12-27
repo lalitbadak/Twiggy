@@ -139,6 +139,16 @@ The run made 116 model calls with 450,128 input tokens (95,488 cached) and 32,70
 
 Two other replies ran out of output tokens, and one of them (#21) was cut off in the middle of a dish.
 
+**Fixed since that run**
+
+- Genie gives the search words only for a dish or restaurant name. Diet and meal words had matched nothing (#14, #16).
+- The last of the 6 steps gets no tools, so a reply cannot end mid-search (#34).
+- A step may use 1,500 output tokens, up from 800 (#14, #21).
+- Genie no longer calls `get_profile` for the profile it already has.
+- After two searches find nothing, the search tool is withdrawn and Genie answers (#34).
+
+#14, #16, #21 and #34 were rerun with the real model and all four passed, one run each. That was before the two-search limit was added, which has been tested only with a scripted model. The full 40-intent rerun is pending an API key and credit update, so the table above is still the latest full measurement.
+
 **Reproduce** (needs `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, no database):
 
 ```bash
@@ -198,7 +208,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 875 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 888 tests in 21 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.
