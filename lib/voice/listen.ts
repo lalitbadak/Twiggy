@@ -65,14 +65,16 @@ export function withSpoken(typed: string, spoken: string, longest: number): stri
   return `${typed}${gap}${spoken}`.slice(0, longest);
 }
 
-const NOTHING_HEARD = "I didn't hear anything. Press the mic and try again.";
+export const NOTHING_HEARD = "I didn't hear anything. Press the mic and try again.";
 const FAILED = "Speech recognition failed. You can type your message instead.";
 export const NOT_STARTED = "The microphone couldn't start. Try again, or type your message.";
+export const BLOCKED = "Microphone access is blocked. Allow it in your browser to speak.";
+export const NO_MIC = "No microphone was found.";
 
 const HINTS = new Map([
-  ["not-allowed", "Microphone access is blocked. Allow it in your browser to speak."],
-  ["service-not-allowed", "Microphone access is blocked. Allow it in your browser to speak."],
-  ["audio-capture", "No microphone was found."],
+  ["not-allowed", BLOCKED],
+  ["service-not-allowed", BLOCKED],
+  ["audio-capture", NO_MIC],
   ["network", "Speech recognition couldn't connect. You can type your message instead."],
   ["no-speech", NOTHING_HEARD],
   ["aborted", "Listening was interrupted. Press the mic to try again."],

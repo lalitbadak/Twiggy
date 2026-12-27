@@ -224,6 +224,17 @@ const MicIcon = () => (
   </svg>
 );
 
+/** How long the mic has been recording. */
+function Elapsed() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const tick = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 250);
+    return () => clearInterval(tick);
+  }, []);
+  return <span aria-hidden>0:{String(seconds).padStart(2, "0")}</span>;
+}
+
 export function GenieScreen() {
   const { messages, sendMessage, stop, status, error, ending, dismiss } = useGenieChat();
   const cart = useLive<CartView>("/api/cart");
@@ -294,7 +305,8 @@ export function GenieScreen() {
   function send(event: SubmitEvent) {
     event.preventDefault();
     const message = text.trim();
-    if (!message || busy) return;
+    // Enter must not send the box without the words still on their way to it.
+    if (!message || busy || voice.pending) return;
     setText("");
     ask(message);
   }
@@ -403,13 +415,23 @@ export function GenieScreen() {
         )}
         <div className="relative mt-3" data-voice={voice.state}>
           {/* Floats over what is above, so showing it moves nothing. */}
-          {voice.hint && (
+          {(voice.recording || voice.writing || voice.hint) && (
             <p
               role="status"
               className="pop pointer-events-none absolute inset-x-0 bottom-full mb-2 rounded-xl
                 border border-amber/40 bg-raised px-3 py-2 text-xs text-cream shadow-lg"
             >
-              {voice.hint}
+              {voice.recording ? (
+                <span className="flex items-center gap-2">
+                  <span aria-hidden className="beat size-2 rounded-full bg-coral" />
+                  Recording. Press the mic again to stop.
+                  <Elapsed />
+                </span>
+              ) : voice.writing ? (
+                "Writing that down…"
+              ) : (
+                voice.hint
+              )}
             </p>
           )}
           <form onSubmit={send} className="flex gap-2">
@@ -419,7 +441,7 @@ export function GenieScreen() {
                 shrink-0 !p-0`}
               aria-label={noMic ?? (voice.listening ? "Stop listening" : "Speak your message")}
               title={noMic}
-              disabled={busy || !voice.canListen}
+              disabled={busy || !voice.canListen || voice.writing}
               onClick={voice.toggleMic}
             >
               <MicIcon />
@@ -441,7 +463,11 @@ export function GenieScreen() {
                 Stop
               </button>
             ) : (
-              <button key="send" className="btn-primary px-5" disabled={!text.trim()}>
+              <button
+                key="send"
+                className="btn-primary px-5"
+                disabled={!text.trim() || voice.pending}
+              >
                 Send
               </button>
             )}

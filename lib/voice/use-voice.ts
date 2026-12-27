@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { listen, NOT_STARTED, recognizerClass, withSpoken, type Listening } from "./listen";
 import { player, unlockedAudio, type Sound } from "./player";
+import { record, recordingSupported } from "./record";
 import { speaker, synthesis, type Speaker } from "./speak";
 
 /** Support never changes while the page is open. */
@@ -12,6 +13,13 @@ const unchanging = () => () => {};
 /** The server can't know, so nothing is called unsupported until the browser has said. */
 const unknown = () => undefined;
 const canPlay = () => typeof window.Audio === "function" || synthesis() !== undefined;
+const canHear = () => recordingSupported() || recognizerClass() !== undefined;
+
+const SWITCHED = "Using your browser's voice typing for now. Press the mic and say it again.";
+const UNAVAILABLE = "Voice input isn't available right now. You can type your message.";
+
+/** Where a recording is: being opened, running, or being written down. */
+type Take = "off" | "starting" | "recording" | "writing";
 
 interface Options {
   text: string;
@@ -78,17 +86,16 @@ export function quietOnPageHide(
 }
 
 export function useVoice({ text, setText, longest, reply, failed, busy }: Options) {
-  const canListen = useSyncExternalStore<boolean | undefined>(
-    unchanging,
-    () => recognizerClass() !== undefined,
-    unknown,
-  );
+  const canListen = useSyncExternalStore<boolean | undefined>(unchanging, canHear, unknown);
   const canSpeak = useSyncExternalStore<boolean | undefined>(unchanging, canPlay, unknown);
   const [listening, setListening] = useState(false);
+  const [take, setTake] = useState<Take>("off");
   const [sound, setSound] = useState<Sound>("off");
   const [replies, setReplies] = useState(false);
   const [hint, setHint] = useState<string>();
   const mic = useRef<Listening | null>(null);
+  /** Until then the browser's recognizer is used, because Scribe could not be. */
+  const browserUntil = useRef(0);
   const out = useRef<Speaker | null>(null);
   /** The last reply read out or passed over, so none is read twice and no old one at all. */
   const heard = useRef<string>(undefined);
@@ -132,20 +139,34 @@ export function useVoice({ text, setText, longest, reply, failed, busy }: Option
   function toggleMic() {
     if (mic.current) return mic.current.finish();
     const Recognizer = recognizerClass();
-    if (!Recognizer) return;
+    // With no recognizer to fall back to, Scribe is still tried.
+    const recorded = recordingSupported() && !(Recognizer && Date.now() < browserUntil.current);
+    if (!recorded && !Recognizer) return;
     setHint(undefined);
+    const onText = (spoken: string) => setText(withSpoken(text, spoken, longest));
+    const onEnd = () => {
+      mic.current = null;
+      setListening(false);
+      setTake("off");
+    };
     mic.current = openMic(out, () =>
-      listen(Recognizer, {
-        onText: (spoken) => setText(withSpoken(text, spoken, longest)),
-        onHint: setHint,
-        onEnd: () => {
-          mic.current = null;
-          setListening(false);
-        },
-      }),
+      recorded
+        ? record({
+            onStart: () => setTake("recording"),
+            onWorking: () => setTake("writing"),
+            onText,
+            onHint: setHint,
+            onFallback: (forMs) => {
+              browserUntil.current = Date.now() + forMs;
+              setHint(Recognizer ? SWITCHED : UNAVAILABLE);
+            },
+            onEnd,
+          })
+        : listen(Recognizer!, { onText, onHint: setHint, onEnd }),
     );
-    setListening(mic.current !== null);
-    if (!mic.current) setHint(NOT_STARTED);
+    if (!mic.current) return setHint(NOT_STARTED);
+    if (recorded) setTake("starting");
+    else setListening(true);
   }
 
   function toggleReplies() {
@@ -169,13 +190,20 @@ export function useVoice({ text, setText, longest, reply, failed, busy }: Option
     setReplies(!replies);
   }
 
-  const state = voiceState(listening, sound, busy, hint !== undefined);
+  const open = listening || take === "starting" || take === "recording";
+  const writing = take === "writing";
+  const state = voiceState(open, sound, busy || writing, hint !== undefined);
 
   return {
     canListen,
     canSpeak,
     state,
-    listening,
+    /** The mic is open. */
+    listening: open,
+    recording: take === "recording",
+    writing,
+    /** A recording is not in the box yet, so the message is not ready to send. */
+    pending: take !== "off",
     /** A reply is being fetched or played, so there is something to stop. */
     speaking: sound !== "off",
     replies,

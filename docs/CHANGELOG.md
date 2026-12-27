@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-28: voice input through ElevenLabs Scribe
+
+- The mic records with `MediaRecorder` (press to start, press to stop, 30 seconds at most) and `POST /api/stt` sends the recording to ElevenLabs Scribe with no language named. The words fill the message box, and no message goes to Genie until Send is pressed.
+- `/api/stt` takes signed-in users only, 3 MB at most, 30 recordings an hour each. It uses `scribe_v1`, and `scribe_v2` only if v1 is refused (ElevenLabs lists v1 as deprecated). Words that come back in Urdu letters are asked for once more as Hindi, because the app reads Latin and Devanagari only.
+- Without `ELEVENLABS_API_KEY`, past the limit or on an upstream error it answers `{ "fallback": true }`, and the browser's recognizer takes over from the next press. A browser without `MediaRecorder` uses the recognizer as before.
+- Open: the allergy reader misses English words written in Devanagari ("नो पीनट्स", "विदाउट पीनट्स"). It was not changed here.
+- `typecheck`, `lint`, `test` (1385 passed) and `build` passed, `e2e/app.spec.ts` passed 16 of 16, and headless Chromium recorded from a fake microphone (24 checks). No live ElevenLabs call, real microphone or phone was used.
+
 ## 2026-12-28: login screen matched to a supplied mock
 
 - `/login` follows the supplied 1020×622 mock: the food photo, the Newsreader serif (self-hosted by Next, no new package) and the form card. From 900px wide and 500px tall, every size scales from the mock. Smaller screens stack, and a phone on its side splits into two columns.

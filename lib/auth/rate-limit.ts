@@ -15,6 +15,8 @@ export const LIMITS = {
   genie: { route: "genie", limit: 30, windowMs: 10 * MINUTE },
   /** Per user: every reply read in the natural voice costs credits. */
   tts: { route: "tts", limit: 20, windowMs: 60 * MINUTE },
+  /** Per user: every recording written down costs credits. */
+  stt: { route: "stt", limit: 30, windowMs: 60 * MINUTE },
 } as const;
 
 type Limit = (typeof LIMITS)[keyof typeof LIMITS];
