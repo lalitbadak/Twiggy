@@ -32,6 +32,30 @@ export function speakable(reply: string): string {
     .join(" ");
 }
 
+/** A natural voice is billed by the character, so no more than this is sent to it. */
+export const LONGEST_SPOKEN = 350;
+
+/** Dish, restaurant, order and confirmation ids, with an "ID:" label. The noun before it stays. */
+const IDS =
+  /(?:(?:\b|_)id\b\s?[:#]?\s?)?[`*]{0,3}\b(?:[DR]\d{3,4}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\b[`*]{0,3}/gi;
+/** Brackets left with nothing in them, or with only what the id was of. */
+const EMPTIED = /[([][\s,;/|·-]*(?:(?:dish|restaurant|order)[\s,;/|·-]*)?[)\]]/gi;
+
+/** No longer than `longest`, cut after a sentence where one ends late enough, else at a space. */
+export function clip(text: string, longest = LONGEST_SPOKEN): string {
+  if (text.length <= longest) return text;
+  const head = text.slice(0, longest + 1);
+  const sentence = Math.max(...[". ", "! ", "? ", "। "].map((end) => head.lastIndexOf(end)));
+  if (sentence >= longest / 2) return head.slice(0, sentence + 1);
+  const space = head.lastIndexOf(" ");
+  return space > 0 ? head.slice(0, space) : text.slice(0, longest);
+}
+
+/** What the natural voice is given: the words of a reply, without ids, and not too many. */
+export function forSpeech(reply: string): string {
+  return clip(speakable(reply.replace(IDS, "").replace(EMPTIED, "")));
+}
+
 /** Sentences packed into pieces no longer than `longest`. A longer sentence breaks at a space. */
 export function chunks(text: string, longest = LONGEST_CHUNK): string[] {
   const hard = new RegExp(`.{1,${longest}}`, "gsu");

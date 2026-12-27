@@ -31,8 +31,17 @@ export function recognizerClass(): RecognizerClass | undefined {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
 }
 
+/** Android Chrome can send all the words so far again with the next ones, once `repeats`. */
+export function joined(parts: string[], repeats: boolean): string {
+  return parts.reduce((said, next) => {
+    if (!said || !next) return said || next;
+    const again = repeats && `${next.toLowerCase()} `.startsWith(`${said.toLowerCase()} `);
+    return again ? next : `${said} ${next}`;
+  }, "");
+}
+
 /** Keeps each result at its own index, so one that is revised is replaced and not repeated. */
-export function transcript() {
+export function transcript(repeats = false) {
   const parts: { text: string; final: boolean }[] = [];
   return (event: Heard) => {
     for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -41,10 +50,10 @@ export function transcript() {
     }
     parts.length = event.results.length;
     const said = (final: boolean) =>
-      parts
-        .filter((part) => part?.final === final && part.text)
-        .map((part) => part.text)
-        .join(" ");
+      joined(
+        parts.filter((part) => part?.final === final).map((part) => part.text),
+        repeats,
+      );
     return { final: said(true), interim: said(false) };
   };
 }
@@ -56,12 +65,29 @@ export function withSpoken(typed: string, spoken: string, longest: number): stri
   return `${typed}${gap}${spoken}`.slice(0, longest);
 }
 
+const NOTHING_HEARD = "I didn't hear anything. Press the mic and try again.";
+const FAILED = "Speech recognition failed. You can type your message instead.";
+export const NOT_STARTED = "The microphone couldn't start. Try again, or type your message.";
+
 const HINTS = new Map([
   ["not-allowed", "Microphone access is blocked. Allow it in your browser to speak."],
   ["service-not-allowed", "Microphone access is blocked. Allow it in your browser to speak."],
   ["audio-capture", "No microphone was found."],
   ["network", "Speech recognition couldn't connect. You can type your message instead."],
+  ["no-speech", NOTHING_HEARD],
+  ["aborted", "Listening was interrupted. Press the mic to try again."],
 ]);
+/** Once words are in the box these two are ordinary, so they say nothing. */
+const ORDINARY = new Set(["no-speech", "aborted"]);
+
+/** With nothing said, a round is ended after this long. */
+export const WAIT_FOR_SPEECH = 8_000;
+/** A pause this long after words ends it. A shorter one is part of the sentence. */
+export const WAIT_AFTER_SPEECH = 2_500;
+/** A browser that never reports the end has the round closed for it. */
+export const WAIT_FOR_END = 3_000;
+
+const onAndroid = () => typeof navigator !== "undefined" && /android/i.test(navigator.userAgent);
 
 export interface ListenEvents {
   /** Everything heard so far in this round. */
@@ -88,27 +114,63 @@ function quietly(call: () => void) {
 export function listen(Recognizer: RecognizerClass, events: ListenEvents): Listening | null {
   try {
     const recognizer = new Recognizer();
-    const hear = transcript();
+    const repeats = onAndroid();
+    const hear = transcript(repeats);
     recognizer.lang = "en-IN";
     recognizer.interimResults = true;
-    recognizer.continuous = false;
+    // One press takes a whole sentence, pauses and all. The timers here end the round.
+    recognizer.continuous = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let heard = false;
+    let explained = false;
+    let stopping = false;
+    let over = false;
+    const after = (ms: number, then: () => void) => {
+      clearTimeout(timer);
+      timer = setTimeout(then, ms);
+    };
     const end = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
       recognizer.onresult = recognizer.onerror = recognizer.onend = null;
       events.onEnd();
     };
+    /** The browser's end, or the one made for it. A round with nothing in it says so. */
+    const closed = () => {
+      if (!over && !heard && !explained) events.onHint(NOTHING_HEARD);
+      end();
+    };
+    const finish = () => {
+      if (over || stopping) return;
+      stopping = true;
+      after(WAIT_FOR_END, () => {
+        closed();
+        quietly(() => recognizer.abort());
+      });
+      quietly(() => recognizer.stop());
+    };
     recognizer.onresult = (event) => {
       const { final, interim } = hear(event);
-      events.onText([final, interim].filter(Boolean).join(" "));
+      const said = joined([final, interim], repeats);
+      if (!said) return;
+      heard = true;
+      if (!stopping) after(WAIT_AFTER_SPEECH, finish);
+      events.onText(said);
     };
-    // "no-speech" and "aborted" are ordinary, so they say nothing. The end follows either way.
     recognizer.onerror = (event) => {
-      const hint = HINTS.get(event.error);
-      if (hint) events.onHint(hint);
+      if (!heard || !ORDINARY.has(event.error)) {
+        explained = true;
+        events.onHint(HINTS.get(event.error) ?? FAILED);
+      }
+      // An error ends the round, and the end is not always reported.
+      finish();
     };
-    recognizer.onend = end;
+    recognizer.onend = closed;
     recognizer.start();
+    after(WAIT_FOR_SPEECH, finish);
     return {
-      finish: () => quietly(() => recognizer.stop()),
+      finish,
       cancel: () => {
         end();
         quietly(() => recognizer.abort());

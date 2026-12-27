@@ -277,7 +277,12 @@ export function GenieScreen() {
           }
         : undefined,
     failed: Boolean(error) || ending !== undefined,
+    busy,
   });
+  const noMic =
+    voice.canListen === false
+      ? "Voice input isn't supported in this browser. You can type."
+      : undefined;
 
   /** The one way a message leaves: the box and the starter both use it. */
   function ask(message: string) {
@@ -328,7 +333,7 @@ export function GenieScreen() {
                 type="button"
                 className={`btn-ghost text-xs ${
                   voice.replies ? "!border-amber/70 !text-white" : ""
-                } ${voice.speaking ? "speaking" : ""}`}
+                } ${voice.state === "speaking" ? "speaking" : ""}`}
                 onClick={voice.toggleReplies}
               >
                 <span
@@ -396,7 +401,7 @@ export function GenieScreen() {
             ))}
           </div>
         )}
-        <div className="relative mt-3">
+        <div className="relative mt-3" data-voice={voice.state}>
           {/* Floats over what is above, so showing it moves nothing. */}
           {voice.hint && (
             <p
@@ -408,18 +413,17 @@ export function GenieScreen() {
             </p>
           )}
           <form onSubmit={send} className="flex gap-2">
-            {voice.canListen && (
-              <button
-                type="button"
-                className={`${voice.listening ? "btn-primary listening" : "btn-ghost"} size-10
-                  shrink-0 !p-0`}
-                aria-label={voice.listening ? "Stop listening" : "Speak your message"}
-                disabled={busy}
-                onClick={voice.toggleMic}
-              >
-                <MicIcon />
-              </button>
-            )}
+            <button
+              type="button"
+              className={`${voice.listening ? "btn-primary listening" : "btn-ghost"} size-10
+                shrink-0 !p-0`}
+              aria-label={noMic ?? (voice.listening ? "Stop listening" : "Speak your message")}
+              title={noMic}
+              disabled={busy || !voice.canListen}
+              onClick={voice.toggleMic}
+            >
+              <MicIcon />
+            </button>
             <input
               className="field min-w-0 flex-1 !rounded-full sm:!px-4"
               aria-label="Message Genie"

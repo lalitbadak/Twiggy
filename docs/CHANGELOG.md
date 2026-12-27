@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-28: voice ordering, a steadier mic and a natural voice
+
+- The mic now listens through pauses and ends after 2.5 seconds of silence. It used to end at the first pause, so later words were lost. Hearing nothing, a failed start and an interrupted round now say so. A browser without speech recognition shows the mic disabled.
+- Spoken words still only fill the message box, and Send takes the same path as typing.
+- Replies are read by ElevenLabs Flash v2.5 through `POST /api/tts` (signed-in users only, at most 350 characters, ids removed). Without `ELEVENLABS_API_KEY`, or when the call fails, the browser's own voice reads them. `ELEVENLABS_VOICE_ID` is optional.
+- Reading aloud and listening never overlap. A new reply, Stop voice, the mic or leaving the screen drops the request and the sound.
+- Two tests changed with the behaviour: recognition is now continuous, and "no speech" and "aborted" now show a message.
+- `typecheck`, `lint`, `test` (1321 passed) and `build` passed, `e2e/app.spec.ts` passed 16 of 16, and a headless Chromium run with a fake recognizer and a generated sound file passed. No real microphone, phone or ElevenLabs call was used.
+
 ## 2026-12-27: login and sign-up redesign
 
 - `/login` is now a split screen: the headline over a vegetarian dosa photo (`public/images/thali.webp`, CC0), and the form in a card. On a phone the photo is a short band behind the headline, above the form.

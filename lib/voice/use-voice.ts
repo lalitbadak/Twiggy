@@ -3,12 +3,15 @@
 // Voice for the Genie chat. Speaking and listening never overlap, and what is heard only ever
 // reaches the message box.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { listen, recognizerClass, withSpoken, type Listening } from "./listen";
+import { listen, NOT_STARTED, recognizerClass, withSpoken, type Listening } from "./listen";
+import { player, unlockedAudio, type Sound } from "./player";
 import { speaker, synthesis, type Speaker } from "./speak";
 
 /** Support never changes while the page is open. */
 const unchanging = () => () => {};
-const onServer = () => false;
+/** The server can't know, so nothing is called unsupported until the browser has said. */
+const unknown = () => undefined;
+const canPlay = () => typeof window.Audio === "function" || synthesis() !== undefined;
 
 interface Options {
   text: string;
@@ -18,6 +21,42 @@ interface Options {
   reply: { id: string; text: string } | undefined;
   /** It was stopped, lost or failed, so it is not read out. */
   failed: boolean;
+  /** Genie is working on a reply. */
+  busy: boolean;
+}
+
+export type VoiceState = "idle" | "listening" | "processing" | "speaking" | "error";
+
+/** One state at a time. `openMic` and `readAloud` keep the mic and the voice apart. */
+export function voiceState(
+  listening: boolean,
+  sound: Sound,
+  busy: boolean,
+  problem: boolean,
+): VoiceState {
+  if (listening) return "listening";
+  if (sound === "playing") return "speaking";
+  if (sound === "loading" || busy) return "processing";
+  return problem ? "error" : "idle";
+}
+
+/** The mic opens only once the voice is quiet. */
+export function openMic(
+  out: { current: Pick<Speaker, "cancel"> | null },
+  start: () => Listening | null,
+): Listening | null {
+  out.current?.cancel();
+  return start();
+}
+
+/** The voice starts only once the mic is closed, so Genie never hears itself. */
+export function readAloud(
+  mic: { current: Pick<Listening, "cancel"> | null },
+  out: { current: Pick<Speaker, "say"> | null },
+  reply: string,
+): void {
+  mic.current?.cancel();
+  out.current?.say(reply);
 }
 
 /**
@@ -38,15 +77,15 @@ export function quietOnPageHide(
   return () => page.removeEventListener("pagehide", quiet);
 }
 
-export function useVoice({ text, setText, longest, reply, failed }: Options) {
-  const canListen = useSyncExternalStore(
+export function useVoice({ text, setText, longest, reply, failed, busy }: Options) {
+  const canListen = useSyncExternalStore<boolean | undefined>(
     unchanging,
     () => recognizerClass() !== undefined,
-    onServer,
+    unknown,
   );
-  const canSpeak = useSyncExternalStore(unchanging, () => synthesis() !== undefined, onServer);
+  const canSpeak = useSyncExternalStore<boolean | undefined>(unchanging, canPlay, unknown);
   const [listening, setListening] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
+  const [sound, setSound] = useState<Sound>("off");
   const [replies, setReplies] = useState(false);
   const [hint, setHint] = useState<string>();
   const mic = useRef<Listening | null>(null);
@@ -62,8 +101,7 @@ export function useVoice({ text, setText, longest, reply, failed }: Options) {
     if (failed) heard.current = id;
     if (!replies || id === heard.current) return;
     heard.current = id;
-    mic.current?.cancel();
-    out.current?.say(said);
+    readAloud(mic, out, said);
   }, [id, said, failed, replies]);
 
   useEffect(() => {
@@ -95,37 +133,51 @@ export function useVoice({ text, setText, longest, reply, failed }: Options) {
     if (mic.current) return mic.current.finish();
     const Recognizer = recognizerClass();
     if (!Recognizer) return;
-    stopSpeaking();
     setHint(undefined);
-    mic.current = listen(Recognizer, {
-      onText: (spoken) => setText(withSpoken(text, spoken, longest)),
-      onHint: setHint,
-      onEnd: () => {
-        mic.current = null;
-        setListening(false);
-      },
-    });
+    mic.current = openMic(out, () =>
+      listen(Recognizer, {
+        onText: (spoken) => setText(withSpoken(text, spoken, longest)),
+        onHint: setHint,
+        onEnd: () => {
+          mic.current = null;
+          setListening(false);
+        },
+      }),
+    );
     setListening(mic.current !== null);
+    if (!mic.current) setHint(NOT_STARTED);
   }
 
   function toggleReplies() {
     if (replies) {
       quiet();
     } else {
-      const synth = synthesis();
-      if (!synth) return;
-      out.current ??= speaker(synth, window.SpeechSynthesisUtterance, setSpeaking);
+      if (!out.current) {
+        const synth = synthesis();
+        const spare = synth
+          ? speaker(synth, window.SpeechSynthesisUtterance, (on) =>
+              setSound(on ? "playing" : "off"),
+            )
+          : null;
+        out.current =
+          typeof window.Audio === "function" ? player(unlockedAudio(), spare, setSound) : spare;
+      }
+      if (!out.current) return;
       // Only what arrives from now on is read.
       heard.current = id;
     }
     setReplies(!replies);
   }
 
+  const state = voiceState(listening, sound, busy, hint !== undefined);
+
   return {
     canListen,
     canSpeak,
+    state,
     listening,
-    speaking,
+    /** A reply is being fetched or played, so there is something to stop. */
+    speaking: sound !== "off",
     replies,
     hint,
     toggleMic,
