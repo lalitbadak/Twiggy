@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-28: budgets written in Devanagari
+
+- Speech to text writes Hindi in Devanagari, so Genie now reads budgets in that script ("300 के अंदर", "तीन सौ रुपये के अंदर", "500 तक", "बजट 300"), including Hindi numbers with सौ and हज़ार and Devanagari digits. Times, distances and quantities are not read as money.
+- A message all in Devanagari still cannot drop a budget.
+- Adding a dish said in Devanagari still asks for a "yes", by choice.
+- README.md no longer says that no live ElevenLabs call has succeeded.
+- `typecheck`, `lint`, `test` (1467 passed) and `build` passed.
+
 ## 2026-12-28: live ElevenLabs check
 
 - The key was given the Speech to Text and Text to Speech permissions. Both calls then returned 200 through the real handlers on an in-memory database: `scribe_v2` with a computer-made clip, and `eleven_flash_v2_5` with one short reply.

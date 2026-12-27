@@ -38,8 +38,60 @@ const CLEARS = new RegExp(
 );
 const NEGATED = /\b(?:dont|not|never|mat|nahi|nahin)\b/;
 
+// Speech to text writes Hindi in Devanagari ("तीन सौ रुपये के अंदर"), so the words a budget is
+// said with are put into the ones the patterns above know. No word that drops a budget is among
+// them, so a message all in Devanagari never drops one.
+const fold = (text: string) =>
+  text.normalize("NFD").replace(/[\u093c\u200c\u200d]/g, "").replace(/\u0901/g, "\u0902");
+
+const DEVANAGARI = new Map(
+  [
+    "एक:1 दो:2 तीन:3 चार:4 पांच:5 छह:6 छः:6 सात:7 आठ:8 नौ:9 दस:10 ग्यारह:11 बारह:12",
+    "तेरह:13 चौदह:14 पंद्रह:15 पन्द्रह:15 सोलह:16 सत्रह:17 अठारह:18 उन्नीस:19 बीस:20",
+    "पच्चीस:25 तीस:30 चालीस:40 पचास:50 साठ:60 सत्तर:70 पचहत्तर:75 अस्सी:80 नब्बे:90",
+    "डेढ़:1.5 ढाई:2.5",
+    "के:ke अंदर:andar अन्दर:andar भीतर:andar तक:tak से:se कम:kam नीचे:kam का:ka है:is",
+    "बजट:budget अंडर:under मैक्स:max मैक्सिमम:max सिर्फ:only",
+    "रुपये:rupees रुपए:rupees रूपये:rupees रूपए:rupees रुपया:rupees रुपयों:rupees",
+    // What follows a number that isn't money.
+    "मिनट:minutes मिनिट:minutes घंटा:hour घंटे:hours बजे:baje किलोमीटर:km मीटर:meters",
+    "कैलोरी:calories ग्राम:grams लोग:people लोगों:people",
+  ]
+    .join(" ")
+    .split(" ")
+    .map((pair) => {
+      const [word, roman] = pair.split(":");
+      return [fold(word), roman] as const;
+    }),
+);
+
+/** "साढ़े तीन सौ" is 350 and "पौने दो सौ" 175. */
+const FRACTIONS: Record<string, number> = { साढे: 0.5, सवा: 0.25, पौने: -0.25 };
+
+/** Works out "3 सौ 50" or "2 हजार": the number words around सौ and हजार are digits by now. */
+const scaled = (text: string, word: string, scale: number, rest: number) =>
+  text.replace(
+    new RegExp(
+      String.raw`(?:(साढे|सवा|पौने) )?(?:(\d+(?:\.\d+)?) ?)?(?<![\u0900-\u097f])${word}` +
+        String.raw`(?![\u0900-\u097f])(?: (\d{${rest}})(?![\d.]))?`,
+      "g",
+    ),
+    (_, fraction?: string, count?: string, tail?: string) =>
+      String((Number(count ?? 1) + (FRACTIONS[fraction ?? ""] ?? 0)) * scale + Number(tail ?? 0)),
+  );
+
+function romanized(message: string) {
+  const known = fold(message)
+    .replace(/[\u0964\u0965]/g, ".")
+    .replace(/[\u0966-\u096f]/g, (digit) => String(digit.charCodeAt(0) - 0x966))
+    // "पांच सौ का बजट" is "500 budget".
+    .replace(/का (?=बजट)/g, "")
+    .replace(/[\u0900-\u0963\u0971-\u097f]+/g, (word) => DEVANAGARI.get(word) ?? word);
+  return scaled(scaled(known, "सौ", 100, 2), "हजार", 1000, 3);
+}
+
 const normalized = (message: string) =>
-  message
+  romanized(message)
     .toLowerCase()
     .replace(/[’'`]/g, "")
     .replace(/(\d),(?=\d{2,3}\b)/g, "$1");

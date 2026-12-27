@@ -345,6 +345,63 @@ describe("budgetChange", () => {
   );
 });
 
+describe("budgets written in Devanagari", () => {
+  it.each<[string, number]>([
+    ["300 के अंदर", 300],
+    ["300 के अन्दर कुछ खाना है", 300],
+    ["तीन सौ रुपये के अंदर", 300],
+    ["500 तक", 500],
+    ["३०० के भीतर", 300],
+    ["₹250 तक", 250],
+    ["दो सौ पचास रुपए तक", 250],
+    ["डेढ़ सौ के अंदर", 150],
+    ["साढ़े तीन सौ से कम", 350],
+    ["पौने दो सौ तक", 175],
+    ["सवा सौ रुपये से नीचे", 125],
+    ["बारह सौ तक", 1200],
+    ["एक हज़ार तक", 1000],
+    ["ढाई हजार के अंदर", 2500],
+    ["दो हज़ार पाँच सौ तक", 2500],
+    ["पचास रुपये के अंदर", 50],
+    ["बजट 300", 300],
+    ["मेरा बजट तीन सौ रुपये है", 300],
+    ["मेरा बजट है सिर्फ़ दो सौ", 200],
+    ["पांच सौ का बजट है", 500],
+    ["अंडर 300 कुछ वेज", 300],
+    ["दो पनीर टिक्का, तीन सौ के अंदर।", 300],
+  ])("reads %j as ₹%i", (message, rupees) => expect(budgetChange(message)).toBe(rupees));
+
+  it.each([
+    "दो पनीर टिक्का",
+    "दो पनीर टिक्का प्लीज। मुझे peanut allergy है",
+    "दो पनीर टिक्का ऐड करो",
+    "तीन सौ ग्राम पनीर",
+    "8 बजे तक",
+    "रात आठ बजे तक पहुंचा दो",
+    "साढ़े आठ बजे तक",
+    "8:30 तक",
+    "30 मिनट के अंदर",
+    "तीस मिनट के अंदर",
+    "दो सौ मीटर के अंदर",
+    "अंडर 30 मिनट",
+    "अंडर 500 कैलोरी",
+    "चार लोगों के लिए",
+    "कम से कम 300",
+    "बजट दो लोगों का",
+  ])("finds no budget in %j", (message) => expect(budgetChange(message)).toBeNull());
+
+  it.each(["बजट हटा दो", "कोई बजट नहीं", "नो बजट", "बजट की कोई बात नहीं"])(
+    "does not drop a standing budget on %j",
+    (message) => expect(readBudget(message, 300)).toMatchObject({ stored: 300, cap: 300 }),
+  );
+
+  it("treats a standing budget as it does in English", () => {
+    expect(readBudget("500 तक कुछ दो", 300)).toMatchObject({ stored: 300, cap: 300 });
+    expect(readBudget("200 के अंदर कुछ", 300)).toMatchObject({ stored: 300, cap: 200 });
+    expect(readBudget("बजट 500 कर दो", 300)).toMatchObject({ stored: 500, cap: 500 });
+  });
+});
+
 describe("readBudget while ₹300 stands", () => {
   it.each([
     "add something for 500",
