@@ -109,6 +109,23 @@ function containsWords(text: string, wanted: string): boolean {
   );
 }
 
+/** Exactly that dish and variant, not only a name that holds the words. */
+const isNamed = (name: string, wanted: string) =>
+  containsWords(name, wanted) && wordsOf(name).length === wordsOf(wanted).length;
+
+/** Words that join a dish to a restaurant: "custard from X", "X se custard". */
+const JOINERS = new Set(["from", "at", "in", "se", "mein", "ka", "ke", "ki"]);
+
+/** The query's other words, if it says the restaurant's whole name. Null if it doesn't. */
+function besideName(name: string, query: string): string | null {
+  const wanted = wordsOf(query);
+  const named = wordsOf(name);
+  const at = wanted.findIndex((_, i) => named.every((word, j) => wanted[i + j] === word));
+  if (at < 0) return null;
+  const rest = [...wanted.slice(0, at), ...wanted.slice(at + named.length)];
+  return rest.filter((word) => !JOINERS.has(word)).join(" ");
+}
+
 /** More matches than this and the words name a kind of place, not one restaurant. */
 const MOST_NAMED = 3;
 
@@ -184,12 +201,22 @@ export async function searchRestaurants(
       containsWords(c.restaurant.cuisine, cuisine) ? c.dishes : [],
     );
   }
+  const oneField = (c: Candidate, wanted: string) =>
+    containsWords(c.restaurant.name, wanted)
+      ? c.dishes
+      : c.dishes.filter((d) => containsWords(`${c.restaurant.cuisine} ${d.name}`, wanted));
+  // When no one field holds all the words, they may name a restaurant and a dish on its menu.
+  const combined = !!query && ![...byRestaurant.values()].some((c) => oneField(c, query).length);
+  /** The words of the query that can name a dish at this restaurant. */
+  const dishWords = (c: Candidate) =>
+    (combined ? besideName(c.restaurant.name, query) : query) ?? "";
   if (query) {
-    stage("query", `Nothing in ${rules.city} matches "${query}".`, (c) =>
-      containsWords(c.restaurant.name, query)
-        ? c.dishes
-        : c.dishes.filter((d) => containsWords(`${c.restaurant.cuisine} ${d.name}`, query)),
-    );
+    stage("query", `Nothing in ${rules.city} matches "${query}".`, (c) => {
+      if (!combined) return oneField(c, query);
+      const rest = besideName(c.restaurant.name, query);
+      if (rest === null) return [];
+      return rest ? c.dishes.filter((d) => containsWords(d.name, rest)) : c.dishes;
+    });
   }
   if (!filters.include_closed) {
     stage("open", "Every matching restaurant is closed right now.", (c) =>
@@ -273,7 +300,14 @@ export async function searchRestaurants(
       eta_minutes: eta(c),
       matching_dishes: c.dishes.length,
       dishes: [...c.dishes]
-        .sort((a, b) => dishKey(a) - dishKey(b) || a.price - b.price || a.id.localeCompare(b.id))
+        .sort(
+          (a, b) =>
+            // A dish asked for by its exact name is never cut off by the cap.
+            Number(isNamed(b.name, dishWords(c))) - Number(isNamed(a.name, dishWords(c))) ||
+            dishKey(a) - dishKey(b) ||
+            a.price - b.price ||
+            a.id.localeCompare(b.id),
+        )
         .slice(0, DISHES_PER_RESTAURANT)
         .map((dish) => dishView(dish, c.travel)),
     })),

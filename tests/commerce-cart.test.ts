@@ -9,8 +9,9 @@ import {
   setQuantity,
 } from "@/lib/commerce/cart";
 import { placeOrder, previewOrder } from "@/lib/commerce/orders";
+import { getMenu } from "@/lib/commerce/search";
 import type { Db } from "@/lib/db";
-import { carts, users } from "@/lib/db/schema";
+import { carts, genieState, users } from "@/lib/db/schema";
 import {
   codeOf,
   contextFor,
@@ -292,5 +293,55 @@ describe("quantity limits (DEF-21)", () => {
     const ctx = await shopper();
     unwrap(await addItem(ctx, { dish_id: DOSA }));
     expect(codeOf(await setQuantity(ctx, { dish_id: DOSA, quantity }))).toBe(code);
+  });
+});
+
+describe("grammar recorded as an allergy before TW-02 was fixed", () => {
+  /** A shopper whose stored words for this order are these. */
+  async function stored(words: string[]) {
+    const ctx = await shopper({ allergens: [] });
+    // Recording a word always makes the cart row too.
+    await db.insert(carts).values({ userId: ctx.user.id });
+    await db
+      .insert(genieState)
+      .values({ userId: ctx.user.id, chatId: "c", turnId: "t", orderAllergens: words });
+    return ctx;
+  }
+  const row = async (userId: string) => {
+    const [state] = await db.select().from(genieState).where(eq(genieState.userId, userId));
+    return state.orderAllergens;
+  };
+
+  it("no longer blocks an add, a menu, a preview or an order", async () => {
+    const ctx = await stored(["aur"]);
+    const cart = unwrap(await addItem(ctx, { dish_id: DOSA }));
+    expect(cart.unchecked_allergens).toEqual([]);
+    expect(cart.order_allergens).toBeUndefined();
+    expect(unwrap(await getMenu(ctx, { restaurant_id: "R001" })).unchecked_allergens).toEqual([]);
+    const { confirmation_id } = unwrap(await previewOrder(ctx));
+    unwrap(await placeOrder(ctx, { confirmation_id }));
+  });
+
+  it("keeps a real unknown allergen beside it, which still fails closed", async () => {
+    const ctx = await stored(["aur", "sesame"]);
+    expect(unwrap(await getCart(ctx)).order_allergens).toEqual(["sesame"]);
+    expect(codeOf(await addItem(ctx, { dish_id: DOSA }))).toBe("UNCHECKED_ALLERGENS");
+
+    unwrap(await addItem(ctx, { dish_id: DOSA, accept_unchecked_allergens: true }));
+    expect(codeOf(await previewOrder(ctx))).toBe("UNCHECKED_ALLERGENS");
+    const preview = unwrap(await previewOrder(ctx, { accept_unchecked_allergens: true }));
+    expect(preview.unchecked_allergens).toEqual(["sesame"]);
+    unwrap(await placeOrder(ctx, { confirmation_id: preview.confirmation_id }));
+  });
+
+  it("is cleared from the row at the next change, which voids the old preview", async () => {
+    const ctx = await stored(["aur", "sesame"]);
+    unwrap(await addItem(ctx, { dish_id: DOSA, accept_unchecked_allergens: true }));
+    const { confirmation_id } = unwrap(
+      await previewOrder(ctx, { accept_unchecked_allergens: true }),
+    );
+    unwrap(await setOrderAllergens(ctx, { add: ["kiwi"], lift: [] }));
+    expect(await row(ctx.user.id)).toEqual(["sesame", "kiwi"]);
+    expect(codeOf(await placeOrder(ctx, { confirmation_id }))).toBe("CART_CHANGED");
   });
 });

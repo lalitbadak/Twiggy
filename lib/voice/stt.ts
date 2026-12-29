@@ -5,6 +5,7 @@ import { failure, json } from "../auth/http";
 import { consume, LIMITS } from "../auth/rate-limit";
 import { userFromSession } from "../auth/request";
 import type { Db } from "../db";
+import { devanagariToHinglish } from "./devanagariToHinglish";
 
 const UPSTREAM = "https://api.elevenlabs.io/v1/speech-to-text";
 const MODEL = "scribe_v2";
@@ -14,6 +15,15 @@ export const MAX_AUDIO = 3_000_000;
 /** What a browser's recorder makes. Some call an audio-only file video. */
 const AUDIO_TYPE = /^(?:audio\/(?:webm|ogg|mp4|mpeg|wav|x-m4a|aac)|video\/(?:webm|mp4))(?:;|$)/i;
 const ARABIC = /\p{Script=Arabic}/u;
+
+/** The words in Roman letters, or as they came if that fails. They are only ever typed for. */
+function readable(text: string): string {
+  try {
+    return devanagariToHinglish(text);
+  } catch {
+    return text;
+  }
+}
 
 const fallback = (status = 503, headers: Record<string, string> = {}) =>
   json({ fallback: true }, status, headers);
@@ -91,7 +101,7 @@ export async function handleStt(db: Db, request: Request, requestId: string): Pr
     // Spoken Hindi can be taken for Urdu. The app reads Latin and Devanagari letters, so ask
     // once more, for Hindi.
     if (text !== null && ARABIC.test(text)) text = await transcribe({ ...ask, language: "hin" });
-    return text === null || ARABIC.test(text) ? fallback() : json({ text });
+    return text === null || ARABIC.test(text) ? fallback() : json({ text: readable(text) });
   } catch (error) {
     console.error(`[${requestId}] stt ${error instanceof Error ? error.name : "failed"}`);
     return fallback();

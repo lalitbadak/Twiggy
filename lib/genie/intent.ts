@@ -142,7 +142,7 @@ export function clausesAsking(message: string, change: Change): string[][] {
 }
 
 /** Leaves out what follows "no", "not" or "without": the user names those to avoid them. */
-function wanted(clause: string[]): string[] {
+export function wanted(clause: string[]): string[] {
   return clause.filter(
     (_, i) => !clause.slice(Math.max(0, i - 3), i).some((word) => EXCLUDERS.has(word)),
   );
@@ -155,6 +155,45 @@ const same = (said: string, named: string) =>
 const nameWords = (name: string) => words(name.replace(/\([^)]*\)/g, ""));
 
 const has = (name: string[], said: string) => name.some((word) => same(said, word));
+
+/** The bracketed endings the menu uses. "Fruit Custard (Special)" is that variant of it. */
+const VARIANTS = new Set(["regular", "combo", "special", "large", "coastal"]);
+/** "special wala fruit custard" */
+const WALA = new Set(["wala", "wali", "waala", "waali"]);
+
+/** What a dish's brackets hold: "special", or "" for none. */
+export const variantOf = (name: string) => words(/\(([^)]*)\)/.exec(name)?.[1] ?? "").join(" ");
+
+/**
+ * The variants said beside this dish's name, brackets or not: "fruit custard special",
+ * "special fruit custard". "" is the name said with none. Empty if it isn't said at all.
+ */
+export function variantsSaid(said: string[], name: string): Set<string> {
+  const named = nameWords(name);
+  const spans: [start: number, end: number][] = [];
+  for (let i = 0; i + named.length <= said.length; i += 1) {
+    if (named.length > 0 && named.every((word, j) => same(said[i + j], word))) {
+      spans.push([i, i + named.length - 1]);
+    }
+  }
+  // "the custard" says only part of the name. That counts where the whole name is nowhere.
+  if (spans.length === 0) {
+    for (let i = 0; i < said.length; i += 1) {
+      if (!has(named, said[i])) continue;
+      let end = i;
+      while (end + 1 < said.length && has(named, said[end + 1])) end += 1;
+      spans.push([i, end]);
+      i = end;
+    }
+  }
+  const variants = new Set<string>();
+  for (const [start, end] of spans) {
+    const before = said[start - (WALA.has(said[start - 1]) ? 2 : 1)];
+    const beside = [before, said[end + 1]].filter((word) => VARIANTS.has(word));
+    for (const variant of beside.length > 0 ? beside : [""]) variants.add(variant);
+  }
+  return variants;
+}
 
 /** Whether the whole dish name appears, in order. */
 export function saysName(text: string[], name: string): boolean {
@@ -207,6 +246,9 @@ export function namesDish(
       saysName(said, other),
   );
   if (longer) return false;
+  // Another variant named is another dish.
+  const variants = variantsSaid(said, dish.name);
+  if (variants.size > 0 && !variants.has("") && !variants.has(variantOf(dish.name))) return false;
   if (saysName(said, dish.name) || picksOut(said, dish, known)) return true;
   const only = known.every((other) => other.dish_id === dish.dish_id) && known.length > 0;
   return only && REFERS.test(said.join(" "));
@@ -294,6 +336,7 @@ const DEVANAGARI = new Map(
     "से:se की:ki का:ka के:ke को:ko भी:bhi तो:to बिल्कुल:bilkul बिलकुल:bilkul",
     "वाला:wala वाली:wali वाले:wale कुछ:kuch मुझे:mujhe हमें:hume कोई:koi किसी:kisi",
     "और:aur या:ya है:hai हैं:hai साथ:sath मेरा:mera मेरी:meri मेरे:mere",
+    "डाइट:diet पर:par लेकिन:lekin मगर:magar में:mein सब:sab सभी:sabhi",
     "चीज:cheez चीजों:cheez खाने:food धूल:dust ये:ye यह:yeh इससे:isse उससे:usse क्या:kya",
     "दोनों:dono दोनो:dono तीनों:teeno",
     "बिना:bina मत:mat नहीं:nahi नही:nahi मना:mana अवॉइड:avoid",
@@ -362,7 +405,16 @@ function mentionsIn(tokens: string[]): Mention[] {
   return found;
 }
 
-const BETWEEN = new Set(["any", "the", "a", "an", "added", "of", "more", "other", "extra"]);
+/** "all nuts", "every kind of nut": says how much of a food, so a cue still reaches it. */
+const QUANTIFIERS = [
+  ...["all", "every", "some", "most", "certain"],
+  ...["kind", "kinds", "type", "types", "sort", "sorts"],
+];
+const BETWEEN = new Set([
+  ...["any", "the", "a", "an", "added", "of", "more", "other", "extra"],
+  ...["both", "either", "sab"],
+  ...QUANTIFIERS,
+]);
 const ALLERGIC_TO = /(?:allergic|allergy|intolerant|sensitive|allergic reaction) to$/;
 const AVOID_BEFORE =
   /(?:^| )(?:no|without|avoid|avoiding|exclude|excluding|skip|bina|hold|cant eat|cannot eat|cant have|cannot have|cant take|doesnt eat|dont eat|does not eat|do not eat)$/;
@@ -398,6 +450,7 @@ const WHICH = new Set([
   ...["keep", "respect", "remember", "check", "update", "change", "remove", "reset", "clear"],
   ...["show", "list", "tell", "view", "see", "nothing", "none", "restriction", "restrictions"],
   ...["wala", "wali", "wale", "saari", "purani", "purana", "pehle", "nayi", "naya"],
+  ...["purane", "naye", "pichla", "pichle", "pichli"],
 ]);
 
 /** Words that may sit between a food and its cue: "doodh bhi nahi chalta". */
@@ -622,6 +675,182 @@ function listedIn(
 const joined = (text: string) =>
   text.replace(/&|\bas well as\b/g, " and ").replace(/\//g, " , ");
 
+/**
+ * Grammar, and talk about saved settings: "mere saved diet aur allergies". None of these is a
+ * food, so none is recorded as an allergy, and one stored before is dropped on reading.
+ */
+const GRAMMAR = new Set([
+  ...CONJUNCTIONS,
+  ...["but", "also", "both", "either", "lekin", "magar", "par", "me", "mein", "sath", "saath"],
+  ...["se", "ka", "ki", "ke", "ko"],
+  ...["jo", "wo", "woh", "wahi", "apna", "apni", "apne", "uska", "uski", "uske"],
+  ...["iski", "unki", "hamari", "humari", "tumhari", "aapki"],
+  ...["sab", "sabhi", "sara", "saara", "sare", "saare", "sari", "ab", "abhi"],
+  ...["diet", "dietary", "karo", "rakhna", "rakho", "consider", "note"],
+  ...["please", "pls", "plz", "bhai", "yaar"],
+  ...QUANTIFIERS,
+  ...["veg", "vegetarian", "vegan", "jain", "nonveg"],
+  ...["budget", "preference", "preferences", "address", "city"],
+  ...["yes", "haan", "ok", "okay", "hi", "hello", "hey", "thanks", "sorry"],
+]);
+
+export const withoutGrammar = (words: string[]) =>
+  words.filter((word) => !GRAMMAR.has(romanized(word)));
+
+/** Words after which a list may start: "mujhe kiwi aur...", "I have kiwi and...". */
+const LIST_OWNERS = new Set([
+  ...["mujhe", "muje", "hume", "humein", "hamein", "ko", "koi", "bhi", "my", "meri", "mere"],
+  ...["mera", "apni", "apne", "uska", "uski", "uske", "unki", "hamari", "humari", "tumhari"],
+  ...["aapki", "his", "her", "their", "our", "have", "has", "got", "having", "with"],
+]);
+/** May stand before an entry of a list: "kiwi and a mango". */
+const BEFORE_ENTRY = new Set(["a", "an", "the", "severe", "bad", "mild", "serious", "strong"]);
+
+/**
+ * The foods listed ahead of the one beside "allergy": "kiwi, mango aur sesame se". A word is
+ * taken only where it is a whole entry, so the "dosa" of "one masala dosa, peanut allergy" is
+ * left alone. Nothing is taken from a list that is denied.
+ */
+function listedBefore(
+  tokens: string[],
+  last: number,
+  known: Set<number>,
+  food: (i: number) => boolean,
+  /** "se", "ka"... stands between the list and "allergy", as in a Hinglish statement. */
+  particled: boolean,
+  plural: boolean,
+): string[] {
+  /** Where the entry ending here begins: "tree nuts" is one. */
+  const startOf = (i: number) => {
+    while (known.has(i) && known.has(i - 1)) i -= 1;
+    return i;
+  };
+  const found: string[] = [];
+  let first = startOf(last);
+  let conjoined = false;
+  for (;;) {
+    let join = first - 1;
+    while (BEFORE_ENTRY.has(tokens[join])) join -= 1;
+    let end = join;
+    for (; tokens[end] === "," || CONJUNCTIONS.includes(tokens[end]); end -= 1) {
+      conjoined ||= tokens[end] !== ",";
+    }
+    if (end === join) break;
+    const start = startOf(end);
+    if (!known.has(end)) {
+      let at = start - 1;
+      while (BEFORE_ENTRY.has(tokens[at])) at -= 1;
+      const opener = tokens[at];
+      // A comma alone may just part two thoughts: "biryani, peanut allergy".
+      const whole =
+        LIST_OWNERS.has(opener) ||
+        ((conjoined || particled || plural) &&
+          (opener === undefined || opener === "," || CONJUNCTIONS.includes(opener)));
+      const readable = particled || !/\p{Script=Devanagari}/u.test(tokens[end] ?? "");
+      if (!food(end) || !whole || !readable) break;
+      found.push(tokens[end]);
+    }
+    first = start;
+  }
+  return DENIED.test(tokens.slice(0, first).join(" ")) ? [] : found;
+}
+
+/** Skipped between "allergy is" and an entry: "allergies are all the nuts". */
+const DECLARED_LEAD = new Set([
+  ...BEFORE_ENTRY,
+  ...QUANTIFIERS,
+  ...["also", "only", "both", "either", "sab", "of", "hai", "hain"],
+]);
+/** May follow an entry that ends a declared list. */
+const DECLARED_TAIL = new Set(["hai", "hain", "bhi", "too", "also", "please", "pls"]);
+/** How an allergy stands, or that there is none. Never an allergen. */
+const STATES = new Set([
+  ...["nil", "na", "n", "unknown", "worse", "better", "gone", "fine", "moderate", "active"],
+  ...["updated", "unchanged", "changed", "already", "set", "resolved", "cured", "pending"],
+  ...["nahi", "nahin", "nhi", "nai", "in", "on", "up", "too"],
+]);
+/** After an entry: it is fine after all, or is to be taken off. */
+const NOT_DECLARED = /^(?:(?:is|are) (?:ok|okay|fine|allowed|good|great)|(?:ko )?(?:hata|hatao|hatado|remove))\b/;
+
+/**
+ * Allergies named after the word: "my allergy is nuts", "meri allergy peanut hai",
+ * "allergies: kiwi, dairy". After a colon any single food is read. In a sentence, known
+ * allergens are, and another word only joins them in a list with "and".
+ */
+function declaredAfter(sentence: string, asked: boolean): string[] {
+  const tokens: string[] =
+    sentence.replace(/\b(allergy|allergies) *:/g, "$1 : ").match(/[\p{L}\p{M}\p{N}]+|[,:]/gu) ??
+    [];
+  const mentions = new Map(mentionsIn(tokens).map((mention) => [mention.start, mention]));
+  const found: string[] = [];
+  tokens.forEach((token, i) => {
+    if (token !== "allergy" && token !== "allergies") return;
+    const listed = tokens[i + 1] === ":";
+    let at = i + 1;
+    if (listed || /^(?:is|are|include|includes)$/.test(tokens[at] ?? "")) {
+      at += 1;
+      if (tokens[at] === "to") at += 1;
+    } else if (!/^(?:meri|mera|mere|hamari|humari)$/.test(tokens[i - 1] ?? "")) {
+      return;
+    }
+    // "Do my allergies include peanuts?" asks. "My allergy is peanut, can you...?" tells.
+    const before = tokens.slice(tokens.lastIndexOf(",", i) + 1, i);
+    if (isQuestion(before) || (asked && !tokens.includes(",", i))) return;
+    if (DENIED.test(tokens.slice(0, i).join(" "))) return;
+
+    const couldBeFood = (word: string = "") =>
+      /^\p{L}[\p{L}\p{M}]+$/u.test(word) &&
+      !NOT_A_FOOD.has(word) &&
+      !WHICH.has(word) &&
+      !GRAMMAR.has(word) &&
+      !STATES.has(word) &&
+      !DECLARED_TAIL.has(word);
+    const sure: string[] = [];
+    const maybe: string[] = [];
+    let conjoined = false;
+    let later = false;
+    for (let joined = true; joined; later = true) {
+      while (DECLARED_LEAD.has(tokens[at])) at += 1;
+      const word = tokens[at] ?? "";
+      const mention = mentions.get(at);
+      let end = mention?.end ?? at + 1;
+      const rest = tokens.slice(end, end + 3).join(" ");
+      if (HINDI_NONE.test(rest) || NOT_A_PROBLEM.test(rest) || NOT_DECLARED.test(rest)) break;
+      if (mention) {
+        // A later Hindi food may be a dish: "aur paneer tikka add karo".
+        if (mention.hindi && later && !endsThere(tokens, end)) break;
+        sure.push(...mention.allergens);
+      } else if (UNTRACKED.has(word)) {
+        sure.push(UNTRACKED.get(word)!);
+      } else {
+        let to = at;
+        while (to < at + 3 && couldBeFood(tokens[to])) to += 1;
+        const next = tokens[to];
+        const joins = next === "," || CONJUNCTIONS.includes(next);
+        const ends = next === undefined || DECLARED_TAIL.has(next);
+        const single = to === at + 1 && (joins || ends);
+        // "passion fruit, peanut": a longer name must not hide what is listed after it.
+        const longer =
+          to > at + 1 &&
+          (listed || token === "allergies") &&
+          (joins || (ends && sure.length > 0));
+        if (!single && !longer) break;
+        (listed ? sure : maybe).push(tokens.slice(at, to).join(" "));
+        end = to;
+      }
+      at = end;
+      if (tokens[at] === "hai" || tokens[at] === "hain") at += 1;
+      joined = false;
+      for (; tokens[at] === "," || CONJUNCTIONS.includes(tokens[at]); at += 1) {
+        conjoined ||= tokens[at] !== ",";
+        joined = true;
+      }
+    }
+    if (sure.length > 0) found.push(...sure, ...(conjoined ? maybe : []));
+  });
+  return found;
+}
+
 /** Allergies the catalog has no data on, such as sesame. Only clear allergy wording counts. */
 function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
   const known = new Set(
@@ -629,7 +858,7 @@ function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
   );
   const food = (i: number) =>
     i >= 0 && i < tokens.length && !known.has(i) && !NOT_A_FOOD.has(tokens[i]) &&
-    !WHICH.has(tokens[i]) && tokens[i] !== ",";
+    !GRAMMAR.has(tokens[i]) && !WHICH.has(tokens[i]) && tokens[i] !== ",";
   const found: string[] = [];
   tokens.forEach((token, i) => {
     const before = tokens.slice(0, i).join(" ");
@@ -639,19 +868,25 @@ function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
       let at = i + 1;
       let joiner: string | undefined;
       for (;;) {
-        while (["the", "a", "an", "any", "all", "only"].includes(tokens[at])) at += 1;
+        // Right after "to", grammar is stepped over to reach the food: "to both sesame and kiwi".
+        while (
+          ["the", "a", "an", "any", "only", "of", ...QUANTIFIERS].includes(tokens[at]) ||
+          (joiner === undefined && GRAMMAR.has(tokens[at]))
+        ) {
+          at += 1;
+        }
         // A later unknown word counts only where the list clearly goes on or ends.
         const listed =
           joiner === undefined ||
           (joiner === ","
-            ? [",", "and", "or"].includes(tokens[at + 1])
+            ? [",", ...CONJUNCTIONS].includes(tokens[at + 1])
             : [undefined, ","].includes(tokens[at + 1]));
         if (food(at) && listed) found.push(tokens[at]);
         else if (!known.has(at)) return;
         at += 1;
         while (known.has(at)) at += 1;
         joiner = tokens[at];
-        if (joiner !== "and" && joiner !== "or" && joiner !== ",") return;
+        if (joiner !== "," && !CONJUNCTIONS.includes(joiner)) return;
         at += 1;
       }
     } else if (/^(?:allergy|allergies|intolerance)$/.test(token)) {
@@ -661,11 +896,12 @@ function otherAllergies(tokens: string[], mentions: Mention[]): string[] {
       const none = at < i - 1 && HINDI_NONE.test(tokens.slice(i + 1, i + 4).join(" "));
       // A Devanagari word left as it was may be any word ("बहुत"), so it counts only as
       // "X से एलर्जी".
-      const marked =
-        !/\p{Script=Devanagari}/u.test(tokens[at] ?? "") ||
-        tokens.slice(at + 1, i).some((word) => ["se", "ka", "ki", "ke"].includes(word));
-      if (food(at) && marked && !none && !DENIED.test(tokens.slice(0, at).join(" "))) {
-        found.push(tokens[at]);
+      const particled = tokens.slice(at + 1, i).some((w) => ["se", "ka", "ki", "ke"].includes(w));
+      const marked = particled || !/\p{Script=Devanagari}/u.test(tokens[at] ?? "");
+      const listEnds = food(at) || known.has(at);
+      if (listEnds && marked && !none && !DENIED.test(tokens.slice(0, at).join(" "))) {
+        if (food(at)) found.push(tokens[at]);
+        found.push(...listedBefore(tokens, at, known, food, particled, token === "allergies"));
       }
     }
   });
@@ -765,10 +1001,22 @@ function listChanges(
     if (items.length === 0) continue;
     const { end } = items[items.length - 1];
     const rest = tokens.slice(end, end + 8).join(" ");
+    // "Remove peanut but keep dairy": naming another exclusion to keep says the list is meant.
+    let next = end;
+    while (["but", "and", ","].includes(tokens[next])) next += 1;
+    let named = next + 1;
+    while (["the", "my"].includes(tokens[named])) named += 1;
+    const kept = tokens[next] === "keep" ? english.get(named) : undefined;
+    const tail = kept ? tokens.slice(kept.end, kept.end + 4).join(" ") : "";
+    const keepsAnother =
+      !!kept &&
+      kept.allergens.some((word) => current.includes(word)) &&
+      (NOTHING_MORE.test(tail) || OUT_OF_LIST.test(tail));
     for (const { start: at, allergens } of items) {
       if (takes) {
         const unknown = !allergens.some(isKnownAllergen);
-        if (stops || OUT_OF_LIST.test(rest) || (NOTHING_MORE.test(rest) && (listTalk || unknown))) {
+        const meant = stops || keepsAnother || OUT_OF_LIST.test(rest);
+        if (meant || (NOTHING_MORE.test(rest) && (listTalk || unknown))) {
           // "Remove" takes off only what is on the list; "stop avoiding" says so whatever it is.
           for (const word of allergens) if (stops || current.includes(word)) out.add(word);
           taken.add(at);
@@ -1015,7 +1263,7 @@ export function readAllergies(
         // A Hindi food with no cue of its own is still read in "allergic to sesame and kaju".
         const read = mentions.filter((found) => !found.hindi || hindiCue(tokens, found) !== null);
         const other = otherAllergies(tokens, [...read, ...listed]);
-        for (const word of other) {
+        for (const word of [...other, ...declaredAfter(sentence, asked)]) {
           if (!change?.out.has(word)) add.add(HINDI_FOODS.get(word) ?? word);
         }
       }
@@ -1081,7 +1329,7 @@ const AFFIRMS =
 
 /** A part that only says not to order: "but do not place the order". */
 const NO_ORDER =
-  /^(?:(?:please|pls|just|only|so|also) )*(?:(?:do not|dont|not|never|without) (?:(?:yet|actually) )?(?:place|placing|order|ordering|checkout|check out|checking out|buy|buying|send|sending|confirm(?:ing)?(?= (?:the |my )?order))(?: (?:the|my|a|an|this|that|it|order|anything|yet|now|just|please|pls|for|me))*|(?:abhi )?(?:order|place) (?:abhi )?(?:mat|nahi|nahin)(?: (?:karo|karna|kar|kariye|abhi))*)$/;
+  /^(?:(?:please|pls|just|only|so|also) )*(?:(?:do not|dont|not|never|without) (?:(?:yet|actually) )?(?:place|placing|order|ordering|checkout|check out|checking out|buy|buying|send|sending|confirm(?:ing)?(?= (?:the |my )?order))(?: (?:the|my|a|an|this|that|it|order|anything|yet|now|just|please|pls|for|me))*|(?:abhi )?(?:order|place|order place|place order) (?:abhi )?(?:mat|nahi|nahin)(?: (?:karo|karna|kar|kariye|abhi))*|(?:abhi )?(?:order )?mat (?:place|order)(?: (?:karo|karna|kar|kariye|abhi))+|(?:sirf|bas) (?:order )?(?:ka )?preview(?: (?:dikhao|dikha do|dikhaiye|dikhana|chahiye|karo|show))*)$/;
 
 /** A message's parts, so "don't place the order" reads by itself. */
 const replyParts = (message: string) =>
@@ -1163,6 +1411,29 @@ const PREVIEW =
 
 /** A dash between two thoughts: "don't order yet — show the preview". */
 const DASH = /[—–]| -+ /;
+
+/** A part that only asks to see the preview: "preview dikhao", "show me the preview". */
+const SHOW_PREVIEW =
+  /^(?:(?:please|pls|just|only|sirf|bas|abhi|so|also|ok|okay) )*(?:(?:show|give)(?: me)? (?:the |my )?)?(?:order )?(?:ka )?preview(?: (?:dikhao|dikha do|dikhaiye|dikhana|please|pls|only))*$/;
+
+/**
+ * Nothing but a wish to see the preview and not order. The app can show that without the
+ * model. A bare "don't order" counts in Hinglish, where it is how a preview is asked for.
+ */
+export function previewOnly(message: string): boolean {
+  if (message.includes("?")) return false;
+  const parts = message
+    .split(DASH)
+    .flatMap(replyParts)
+    .map((part) => part.join(" "));
+  const hinglish = (part: string) =>
+    NO_ORDER.test(part) && /\b(?:mat|nahi|nahin|sirf|bas)\b/.test(part);
+  return (
+    parts.every((part) => NO_ORDER.test(part) || SHOW_PREVIEW.test(part)) &&
+    parts.some((part) => hinglish(part) || SHOW_PREVIEW.test(part)) &&
+    parts.some((part) => NO_ORDER.test(part))
+  );
+}
 
 /** Whether the message says not to order: "show the preview, but don't place the order". */
 export const saysNoOrder = (message: string) =>
@@ -1299,6 +1570,16 @@ export function readOrdinal(clause: string[]): number | null {
 }
 
 export const nameKey = (name: string) => nameWords(name).join(" ");
+
+/** A cap, not a price: "under ₹200", "budget 300", "200 tak". */
+const PRICE_CAP =
+  /(?:under|below|within|upto|up to|less than|max(?:imum)?|budget|limit)\s*(?:of |is |hai |: ?)?(?:rs\.? ?|inr |₹ ?)?\d[\d,]*|(?:rs\.? ?|inr |₹ ?)?\d[\d,]*\s*(?:(?:rupees?|rupaye|rs) )?(?:(?:ka|ke|ki) )?(?:budget|limit|tak|se kam|ke andar|or less|max)/g;
+const PRICE =
+  /(?:₹|\brs\.?|\binr)\s*(\d+)|\b(\d+)\s*(?:rupees?|rupaye|rs|wala|wali|waala|waali|one)\b/g;
+
+/** The prices a message gives for a dish: "₹124", "the 124 one", "156 wala". */
+export const saysPrices = (message: string): number[] =>
+  [...lower(message).replace(PRICE_CAP, " ").matchAll(PRICE)].map((m) => Number(m[1] ?? m[2]));
 
 /**
  * The dish names a text says, in the order it says them. "Idli Sambar (Combo)" can be said with

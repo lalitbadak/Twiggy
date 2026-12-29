@@ -20,6 +20,10 @@ const SORRY = "Genie could not finish that. Please try again.";
 const CHECK = "Your cart and orders here show what actually happened.";
 const SLOW_DOWN = "Too many messages in a short time. Try again in a few minutes.";
 
+/** What the server said went wrong, if the words are its own. Anything else is not shown. */
+const reason = (error: Error) =>
+  error.message.startsWith("Genie could not finish that.") ? error.message : SORRY;
+
 /** The route's refusals arrive as a JSON body in the error's message. */
 function refusalOf(error: Error | undefined): { error?: string; code?: string } {
   if (!error) return {};
@@ -318,7 +322,7 @@ export function GenieScreen() {
   const problem = error
     ? refusal.code === "RATE_LIMITED"
       ? SLOW_DOWN
-      : (refusal.error ?? `${SORRY} ${CHECK}`)
+      : (refusal.error ?? `${reason(error)} ${CHECK}`)
     : ending === "lost"
       ? `The connection dropped before Genie finished. ${CHECK}`
       : undefined;

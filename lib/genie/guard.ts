@@ -4,6 +4,7 @@
 import { eq } from "drizzle-orm";
 import { getCart, lockCart, type CartView } from "../commerce/cart";
 import { listOrders, voidPreviews, type OrderView, type PreviewData } from "../commerce/orders";
+import { getMenu, type DishView } from "../commerce/search";
 import type { CommerceContext } from "../commerce/types";
 import { dishes } from "../db/schema";
 import { TOOLS, type Tool } from "../tools/definitions";
@@ -21,12 +22,15 @@ import {
   readSwap,
   saysName,
   saysNoOrder,
+  saysPrices,
   saysQuantity,
   saysSwap,
+  variantOf,
+  variantsSaid,
+  wanted,
   wantsPreview,
   wholeCart,
   words,
-  type KnownDish,
 } from "./intent";
 import type { Call, Memory, Pending, ShownDish } from "./state";
 
@@ -47,6 +51,20 @@ export const NOT_PLACED = "I haven't placed any order.";
 const toolNamed = (name: string) => TOOLS.find((tool) => tool.name === name)!;
 
 type Input = Record<string, unknown>;
+
+/** What to do about the model's pick: ask which, use another dish, or not add it unasked. */
+type Verdict =
+  | ({ kind: "ask" } & Omit<Choice, "quantity">)
+  | { kind: "swap"; dish_id: string; name: string }
+  | { kind: "unsure" }
+  | null;
+
+/** Dishes under one name that only the user can choose between (TW-03). */
+interface Choice {
+  options: DishView[];
+  restaurant: string;
+  quantity: number;
+}
 
 /** Thrown to undo a transaction. */
 class Rollback extends Error {}
@@ -350,6 +368,8 @@ export function createTurn(options: {
   const seen = new Map<string, ShownDish>();
   const overBudget = new Set<string>();
   const added = new Set<unknown>();
+  /** Keyed by dish name, so a second try at one of them asks nothing twice. */
+  const choices = new Map<string, Choice>();
   let preview: PreviewData | null = null;
   /** A preview that a later change in this same reply made out of date. */
   let lapsed = false;
@@ -380,9 +400,9 @@ export function createTurn(options: {
     return (await cartNow())?.items ?? [];
   }
 
-  async function dishNamed(id: string): Promise<KnownDish | null> {
+  async function dishNamed(id: string) {
     const [row] = await ctx.db
-      .select({ dish_id: dishes.id, name: dishes.name })
+      .select({ dish_id: dishes.id, name: dishes.name, restaurant_id: dishes.restaurantId })
       .from(dishes)
       .where(eq(dishes.id, id));
     return row ?? null;
@@ -410,6 +430,83 @@ export function createTurn(options: {
     const lines = await cartLines();
     return lines.some(
       (line) => line.dish_id !== removed && namesDish(swap.into, line, lines),
+    );
+  }
+
+  /**
+   * What the user's words make of the model's pick (TW-03): another variant of the dish they
+   * named is swapped for theirs, and two dishes under one name at two prices are asked about.
+   * Null leaves the pick to be judged as it stands.
+   */
+  async function checkPick(dishId: string): Promise<Verdict> {
+    const dish = await dishNamed(dishId);
+    if (!dish) return null;
+    const adds = clausesAsking(message, "add").filter((clause) => !saysSwap(clause));
+    const saidIn = (clauses: string[][]) =>
+      new Set(clauses.flatMap((clause) => [...variantsSaid(wanted(clause), dish.name)]));
+    let asked = saidIn(swap && swap.into.length > 0 ? [swap.into] : adds);
+    // "add idli, and fruit custard special": the second part has no verb of its own.
+    if (asked.size === 0) asked = saidIn([words(message)]);
+    if (asked.size === 0) return null;
+
+    // Only dishes this user can have count.
+    const menu = await getMenu(ctx, {
+      restaurant_id: dish.restaurant_id,
+      ...(diet && { diet }),
+      exclude_allergens: avoid.slice(0, 20),
+    });
+    if (!menu.ok) return null;
+    const family = menu.data.items.filter((item) => nameKey(item.name) === nameKey(dish.name));
+    const variant = variantOf(dish.name);
+    const nameOnly = asked.size === 1 && asked.has("");
+    let targets = family.filter((item) => asked.has(variantOf(item.name)));
+    // Where only variants of it are on the menu, the name alone fits the one picked.
+    if (targets.length === 0 && nameOnly) {
+      targets = family.filter((item) => variantOf(item.name) === variant);
+    }
+    if (targets.length === 0) return null;
+    const mine = targets.filter((item) => variantOf(item.name) === variant);
+    let pool = mine.length > 0 ? mine : targets;
+    // Two variants were asked for, and this is neither.
+    if (new Set(pool.map((item) => variantOf(item.name))).size > 1) return { kind: "unsure" };
+
+    const prices = saysPrices(message);
+    const priced = pool.filter((item) => prices.includes(item.price));
+    if (priced.length > 0) pool = priced;
+    else if (nameOnly || asked.has(variant)) {
+      // The one already in the cart, or alone in the last list, is the one meant.
+      const related = new Set(family.map((item) => item.dish_id));
+      for (const list of [await cartLines(), shown]) {
+        const known = list.filter((item) => related.has(item.dish_id));
+        if (known.length === 1 && known[0].dish_id === dishId) return null;
+      }
+    }
+    // One over the stated budget can't be added, so it is no choice.
+    if (budget !== null) {
+      const affordable = pool.filter((item) => item.price <= budget);
+      if (affordable.length > 0) pool = affordable;
+    }
+    const fits = pool.some((item) => item.dish_id === dishId);
+    if (new Set(pool.map((item) => item.price)).size === 1) {
+      return fits ? null : { kind: "swap", dish_id: pool[0].dish_id, name: pool[0].name };
+    }
+    // Only a request to add is asked which. Anything else is offered as it stands.
+    if (adds.length === 0 && !swap) return fits ? null : { kind: "unsure" };
+    const byPrice = new Map(pool.map((item) => [item.price, item]));
+    const options = [...byPrice.values()].sort((a, b) => a.price - b.price);
+    return { kind: "ask", options, restaurant: menu.data.restaurant.name };
+  }
+
+  function whichOne({ options, restaurant, quantity }: Choice): string {
+    const [first] = options;
+    const prices = options.map((option) => `₹${option.price}`);
+    const list = `${prices.slice(0, -1).join(", ")} or ${prices.at(-1)}`;
+    const example =
+      `add ${quantity > 1 ? `${quantity} ` : ""}${first.name} at ₹${first.price}` +
+      (wantsIt() ? " and show the preview" : "");
+    return (
+      `${first.name} is ${list} at ${restaurant}, so I haven't added it. ` +
+      `Which one? Say, for example, "${example}".`
     );
   }
 
@@ -441,10 +538,15 @@ export function createTurn(options: {
       if (!dish) return false;
       const known = new Map([...shown, ...lines].map((known) => [known.dish_id, known]));
       const menu = await allNames();
-      // By name, or by its place in the list the last reply gave.
+      const prices = saysPrices(message);
+      const atPrice = shown.filter((other) => prices.includes(other.price));
+      // By name, by its place in the list the last reply gave, or as "the ₹124 one" in it.
       const named = (said: string[]) =>
         namesDish(said, dish, [...known.values()], menu) ||
-        shown.some((other) => other.dish_id === dishId && other.nth === readOrdinal(said));
+        shown.some((other) => other.dish_id === dishId && other.nth === readOrdinal(said)) ||
+        (atPrice.length === 1 &&
+          atPrice[0].dish_id === dishId &&
+          said.some((word) => ["one", "wala", "wali"].includes(word)));
       // In a swap only what goes in may be added, never what comes out.
       const asked =
         (swap !== null && named(swap.into)) ||
@@ -541,14 +643,16 @@ export function createTurn(options: {
       if (diet) input = { ...input, diet: asked.diet === "jain" ? "jain" : diet };
     }
     if (tool.name === "preview_order") {
-      if (held.length > 0 || staged.length > 0) {
+      if (held.length > 0 || staged.length > 0 || choices.size > 0) {
         // An attempt that is refused here ends earlier previews, like one the engine refuses.
         await ctx.db.transaction((tx) => voidPreviews(tx, ctx.user.id));
         const then = wantsIt() ? " The app will preview it after that." : "";
         const error =
           held.length > 0
             ? `The user has to confirm the change first.${then}`
-            : "Add the replacement first.";
+            : choices.size > 0
+              ? "The user has to say which dish first."
+              : "Add the replacement first.";
         return { error, code: "CONFIRM_FIRST" };
       }
       // Only a preview that really runs counts, so a refused one is still made up for in settle.
@@ -556,6 +660,24 @@ export function createTurn(options: {
     }
     const changing = CHANGING.has(tool.name);
     const adding = tool.name === "add_to_cart";
+    let unsure = false;
+    /** The dish added in place of the model's pick. */
+    let instead: string | null = null;
+    if (adding && typeof input.dish_id === "string") {
+      const found = await checkPick(input.dish_id);
+      if (found?.kind === "ask") {
+        const { options, restaurant } = found;
+        const quantity = (input.quantity as number | undefined) ?? 1;
+        choices.set(options[0].name, { options, restaurant, quantity });
+        const message = "Not added. The app is asking the user which one. Don't call it again.";
+        return { held: true, message };
+      }
+      if (found?.kind === "swap") {
+        input = { ...input, dish_id: found.dish_id };
+        instead = found.name;
+      }
+      unsure = found?.kind === "unsure";
+    }
     askedAgain ||=
       changing &&
       !!offeredWithPreview?.calls.some(
@@ -565,7 +687,8 @@ export function createTurn(options: {
     // A second add of the same dish is asked about: the user asked once.
     const direct =
       !changing ||
-      (held.length === 0 &&
+      (!unsure &&
+        held.length === 0 &&
         !(adding && added.has(input.dish_id)) &&
         (await saidByUser(tool.name, input)));
     const call = { tool: tool.name, input };
@@ -617,7 +740,8 @@ export function createTurn(options: {
       preview = outcome.data as unknown as PreviewData;
       lapsed = false;
     }
-    return outcome.data;
+    if (!instead) return outcome.data;
+    return { ...outcome.data, note: `The user asked for ${instead}, so that is what was added.` };
   }
 
   return {
@@ -650,7 +774,8 @@ export function createTurn(options: {
         if (kept.length < held.length) unremoved = `Nothing was removed: ${failedAdd}`;
         held.splice(0, held.length, ...kept);
       }
-      if (!wantsIt() || previewTried || !changed || held.length > 0) return null;
+      const open = held.length > 0 || choices.size > 0;
+      if (!wantsIt() || previewTried || !changed || open) return null;
       const outcome = await previewWith(ctx, requestId, {}, budget, cleared);
       if (outcome.ok) {
         preview = outcome.data as unknown as PreviewData;
@@ -666,12 +791,19 @@ export function createTurn(options: {
       const waiting = held.some(
         (call) => call.tool !== "remove_from_cart" && call.tool !== "clear_cart",
       );
-      return waiting || preview !== null;
+      return waiting || preview !== null || choices.size > 0;
     },
 
     /** What to remember: the offer a "yes" would accept, and the dishes the reply named. */
     memory(reply: string): Memory {
-      const named = namedIn(reply, [...seen.values()]);
+      // What was asked about, in order, so "the first one" and "the ₹124 one" both work.
+      const options = [...choices.values()].flatMap((choice) => choice.options);
+      const named =
+        options.length > 0
+          ? options.map(({ dish_id, name, price, restaurant_id }, nth) => ({
+              ...{ dish_id, name, price, restaurant_id, nth },
+            }))
+          : namedIn(reply, [...seen.values()]);
       if (held.length > 0) {
         const calls = held.map(({ tool, input }) => ({ tool, input }));
         return {
@@ -685,7 +817,8 @@ export function createTurn(options: {
           shown: named,
         };
       }
-      if (!preview || dontOrder()) return { pending: null, shown: named };
+      // An order is not offered while part of the request is still unsettled.
+      if (!preview || dontOrder() || choices.size > 0) return { pending: null, shown: named };
       const { confirmation_id, total } = preview;
       return {
         pending: { kind: "order", confirmation_id, total, asked_twice: false },
@@ -695,11 +828,14 @@ export function createTurn(options: {
 
     /** The question the app puts to the user, written from the calls themselves. */
     question(): string | null {
+      const which = [...choices.values()].map(whichOne);
       if (held.length > 0) {
         const offers = held.map((call) => call.offer).join(", then ");
         const then = wantsIt() && !onlyCancels(held) ? ", and I'll show the preview" : "";
-        return `${offers[0].toUpperCase()}${offers.slice(1)}? Reply yes${then}.`;
+        const confirm = `${offers[0].toUpperCase()}${offers.slice(1)}? Reply yes${then}.`;
+        return [...which, confirm].join(" ");
       }
+      if (which.length > 0) return which.join(" ");
       if (preview) {
         return dontOrder() ? `${previewSummary(preview)} ${NOT_PLACED}` : previewQuestion(preview);
       }

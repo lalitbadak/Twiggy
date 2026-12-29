@@ -1,6 +1,7 @@
 import { and, count, eq, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import { cartItems, carts, dishes, genieState } from "../db/schema";
+import { withoutGrammar } from "../genie/intent";
 import { normalizeAllergens } from "./allergens";
 import {
   deliveryPoint,
@@ -77,7 +78,8 @@ export async function orderAllergens(db: Db, userId: string): Promise<string[]> 
     .select({ words: genieState.orderAllergens })
     .from(genieState)
     .where(eq(genieState.userId, userId));
-  return row?.words ?? [];
+  // Words an earlier reading recorded by mistake, such as "aur", are dropped here (TW-02).
+  return withoutGrammar(row?.words ?? []);
 }
 
 export async function loadCart(db: Db, userId: string) {
@@ -95,7 +97,8 @@ export async function loadCart(db: Db, userId: string) {
     .where(eq(cartItems.userId, userId))
     .orderBy(dishes.id);
   const restaurant = cart?.restaurantId ? await findRestaurant(db, cart.restaurantId) : null;
-  return { version: cart?.version ?? 1, restaurant, lines, orderAllergens: row?.words ?? [] };
+  const orderAllergens = withoutGrammar(row?.words ?? []);
+  return { version: cart?.version ?? 1, restaurant, lines, orderAllergens };
 }
 
 /** Every change to a cart goes through here, so the version always moves with it. */

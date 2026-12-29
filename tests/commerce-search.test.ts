@@ -385,3 +385,70 @@ describe("a restaurant that is only in another city (F-09)", () => {
     expect(added).toMatchObject({ ok: false, code: "OTHER_CITY" });
   });
 });
+
+describe("a dish asked for by name (TW-03)", () => {
+  const profile = { city: "Bengaluru", diet: "nonveg" as const, allergens: [] };
+  const only = async (query: string) => {
+    const data = await searchAs(profile, { query });
+    expect(data.restaurants.map((found) => found.restaurant_id)).toEqual(["R031"]);
+    return data.restaurants[0];
+  };
+
+  it("lists the dishes with exactly that name ahead of better rated partial matches", async () => {
+    const found = await only("Biryani Express 31 Fruit Custard");
+    expect(found.matching_dishes).toBe(6);
+    expect(found.dishes).toHaveLength(5);
+    expect(found.dishes.slice(0, 2).map((dish) => dish.dish_id).sort()).toEqual([
+      "D0753",
+      "D0755",
+    ]);
+  });
+
+  it.each([
+    "Biryani Express 31 Fruit Custard (Special)",
+    "fruit custard special from biryani express 31",
+    "Fruit-Custard Special, Biryani Express 31",
+  ])("finds one variant at one restaurant in a single search: %j", async (query) => {
+    const found = await only(query);
+    expect(found.dishes.map((dish) => dish.dish_id)).toEqual(["D0775"]);
+  });
+
+  it("still gives the whole menu for the restaurant's name alone", async () => {
+    expect((await only("Biryani Express 31")).matching_dishes).toBe(25);
+  });
+
+  it("keeps the diet and allergen rules on a combined search", async () => {
+    const data = await searchAs(
+      { ...profile, allergens: ["dairy"] },
+      { query: "Biryani Express 31 Fruit Custard" },
+    );
+    expect(data.restaurants).toEqual([]);
+    expect(data.no_match?.filter).toBe("allergens");
+  });
+
+  it("keeps the price filter on a combined search", async () => {
+    const data = await searchAs(profile, {
+      query: "Biryani Express 31 Fruit Custard",
+      max_price: 124,
+    });
+    expect(data.restaurants[0].dishes.map((dish) => dish.dish_id).sort()).toEqual([
+      "D0753",
+      "D0757",
+    ]);
+  });
+
+  it("leaves a restaurant out that is closed", async () => {
+    const closed = restaurantData.find((r) => r.city === "Bengaluru" && !r.is_open)!;
+    const dish = dishData.find((d) => d.restaurant_id === closed.id)!;
+    const query = `${closed.name} ${dish.name}`;
+    const data = await searchAs(profile, { query });
+    expect(data.restaurants).toEqual([]);
+    expect(data.no_match?.filter).toBe("open");
+  });
+
+  it("finds nothing when the dish is not at the restaurant named", async () => {
+    const data = await searchAs(profile, { query: "Biryani Express 31 Masala Dosa" });
+    expect(data.restaurants).toEqual([]);
+    expect(data.no_match?.filter).toBe("query");
+  });
+});

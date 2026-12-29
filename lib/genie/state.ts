@@ -1,6 +1,7 @@
 // The guard's memory between two messages, held on the server so a browser can't forge it.
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import { voidPreviews } from "../commerce/orders";
 import type { Db } from "../db";
 import { genieState } from "../db/schema";
 import { readBudget } from "./budget";
@@ -68,7 +69,8 @@ export interface Taken extends Memory {
 /**
  * Starts a turn and takes what the last one left. The offer is emptied here, so it can only be
  * answered by the very next message, from the chat that showed it. A stated budget stays with
- * its chat until the user changes or clears it.
+ * its chat until the user changes or clears it. A new or lower one ends every preview not yet
+ * used, since none was checked against it.
  */
 export async function takeMemory(
   db: Db,
@@ -78,7 +80,8 @@ export async function takeMemory(
   message: string,
   now = new Date(),
 ): Promise<Taken> {
-  return db.transaction(async (tx) => {
+  let tighter = false;
+  const result = await db.transaction(async (tx): Promise<Taken> => {
     const fresh = { chatId, turnId, pending: null, shown: [], updatedAt: now };
     await tx.insert(genieState).values({ userId, ...fresh }).onConflictDoNothing();
     // Two messages at once take turns here, so one offer can't be accepted twice.
@@ -91,6 +94,7 @@ export async function takeMemory(
     const kept = budgets.catch([]).parse(row.budgets);
     const before = kept.find((entry) => entry.chat_id === chatId)?.rupees ?? null;
     const { stored, cap, cleared } = readBudget(message, before);
+    tighter = stored !== null && (before === null || stored < before);
     const others = kept.filter((entry) => entry.chat_id !== chatId);
     const next = stored === null ? others : [...others, { chat_id: chatId, rupees: stored }];
 
@@ -110,6 +114,9 @@ export async function takeMemory(
       offeredAt: offer && row.updatedAt,
     };
   });
+  // A transaction of its own: place_order locks the cart first and then this row.
+  if (tighter) await db.transaction((tx) => voidPreviews(tx, userId));
+  return result;
 }
 
 /** Saves this turn's offer, unless a newer message has started since. */

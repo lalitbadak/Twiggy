@@ -16,6 +16,7 @@ import {
   travelMinutes,
   type Settings,
 } from "./delivery";
+import { statedBudget } from "./offers";
 import {
   buildRules,
   dishBlocks,
@@ -119,6 +120,14 @@ function checkOrder(
   if (bad.length === 0) return null;
   return refuse(bad[0].code, bad.map((b) => `${b.name}: ${b.reason}`).join(" "), { dishes: bad });
 }
+
+const overStatedBudget = (total: number, budget: number) =>
+  refuse(
+    "OVER_BUDGET",
+    `The total is ₹${total}, over the ₹${budget} budget you gave Genie. ` +
+      'Tell Genie a higher one or "no budget", or take something out.',
+    { total, budget },
+  );
 
 export interface PreviewData {
   confirmation_id: string;
@@ -233,6 +242,8 @@ async function issuePreview(
       budget,
     });
   }
+  const stated = await statedBudget(tx, userId);
+  if (stated !== null && total > stated) return overStatedBudget(total, stated);
 
   const delivery = { address: profile.address, ...deliveryPoint(profile) };
   const etaMinutes = longestPrep(lines) + travelMinutes(restaurant, delivery);
@@ -388,6 +399,9 @@ export async function placeOrder(
     if (!samePrices || total !== confirmation.total) {
       return refuse("PRICE_CHANGED", "Prices changed. Preview the order again.");
     }
+    // One stated since the preview, or by a message still being handled (TW-01).
+    const stated = await statedBudget(tx, userId);
+    if (stated !== null && total > stated) return overStatedBudget(total, stated);
     if (total > LARGE_ORDER_RUPEES && !confirm_large_order) {
       return refuse(
         "LARGE_ORDER_NOT_CONFIRMED",

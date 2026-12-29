@@ -148,7 +148,7 @@ describe("the words", () => {
   it("are asked for again in Hindi when they come in Urdu letters", async () => {
     upstream.mockImplementationOnce(async () => heard("مجھے پنیر چاہیے"));
     upstream.mockImplementationOnce(async () => heard("मुझे पनीर चाहिए"));
-    expect(await (await post()).json()).toEqual({ text: "मुझे पनीर चाहिए" });
+    expect(await (await post()).json()).toEqual({ text: "mujhe paneer chahiye" });
     expect(asked(1).form.get("language_code")).toBe("hin");
   });
 

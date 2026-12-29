@@ -20,6 +20,7 @@ import type { CommerceContext } from "../commerce/types";
 import type { ToolOutcome } from "../tools/run";
 import {
   applyCalls,
+  CHANGING,
   createTurn,
   doneText,
   MODEL_TOOLS,
@@ -30,8 +31,18 @@ import {
   previewWith,
 } from "./guard";
 import {
+  classify,
+  failureText,
+  logTurn,
+  retryingOnce,
+  SORRY,
+  type Category,
+  type TurnLog,
+} from "./failure";
+import {
   asksRestrictionChange,
   mayLift,
+  previewOnly,
   readAllergies,
   readApproval,
   words,
@@ -47,7 +58,6 @@ export const MAX_EMPTY_SEARCHES = 2;
 export const MAX_HISTORY = 20;
 const TIMEOUT_MS = 45_000;
 export const MAX_OUTPUT_TOKENS = 1500;
-const SORRY = "Genie could not finish that. Please try again.";
 
 const CUT_OFF =
   "My last reply was cut off, so I did not act on that yes. Please ask me again.";
@@ -86,6 +96,62 @@ function screen(text: string): { clear: string; held: string; leaked: boolean } 
   const partial = last >= 0 && MARKUP.some((mark) => mark.startsWith(text.slice(last)));
   const from = partial ? last : text.length;
   return { clear: text.slice(0, from), held: text.slice(from), leaked: false };
+}
+
+/** Words about what the model is about to do, which tell the user nothing. */
+const NARRATION =
+  /^\s*(?:(?:sure|okay|ok|great|alright|got it|first|now|next|one moment)[,!.:]?\s+)*(?:(?:let me|let us|let['’]?s|i['’]?ll|i will|i am going to|i['’]?m going to)\s+(?:(?:first|now|quickly|just|also|go ahead and)\s+)*(?:search|check|look|find|browse|fetch|pull up|see|view|get|verify)\b(?!\s+(?:know|back))[^₹\d?]*?|(?:searching|checking|looking|fetching)\b[^₹\d?.!]*(?:\.\.\.|…))[.!:…]*\s*$/i;
+
+/** After the end of a sentence or a line, where another one starts. */
+const SENTENCE_END = /(?<=[.!?…:]\s|\n)(?=\S)/;
+
+/** Reads that answer the same until something is changed. */
+const READS = new Set(["search_restaurants", "get_menu", "get_profile", "view_cart"]);
+const REPEATED = {
+  repeated: true,
+  note: "Same call as before and nothing has changed. Use that result; don't call it again.",
+};
+
+/** A call's name and arguments, so that two that ask the same thing read the same. */
+function readKey(name: string, input: object): string {
+  const same = Object.entries(input)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => {
+      if (Array.isArray(value)) return [key, [...value].map(String).sort()];
+      const text = typeof value === "string" && ["query", "cuisine", "city"].includes(key);
+      return [key, text ? (value as string).trim().toLowerCase() : value];
+    })
+    .sort(([a], [b]) => String(a).localeCompare(String(b)));
+  return `${name} ${JSON.stringify(same)}`;
+}
+
+/** Fields that say nothing when empty. No dish or order field is among them. */
+const EMPTY_SAYS_NOTHING = new Set([
+  ...["unchecked_allergens", "unavailable", "warnings", "no_match", "order_allergens"],
+  ...["cancelled_at", "eta_minutes"],
+]);
+
+/**
+ * A tool's answer as the model reads it, without what is empty or already said above it: each
+ * dish repeats the id of the restaurant it is listed under. The screen still gets all of it.
+ */
+function lean(value: unknown, restaurantId?: unknown): unknown {
+  if (Array.isArray(value)) return value.map((entry) => lean(entry, restaurantId));
+  if (typeof value !== "object" || value === null) return value;
+  const { restaurant, restaurant_id } = value as {
+    restaurant?: { restaurant_id?: unknown };
+    restaurant_id?: unknown;
+  };
+  const listed = "dishes" in value ? restaurant_id : (restaurant?.restaurant_id ?? restaurantId);
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key, entry]) => {
+        if (key === "restaurant_id" && "dish_id" in value) return entry !== restaurantId;
+        if (!EMPTY_SAYS_NOTHING.has(key)) return true;
+        return entry !== null && !(Array.isArray(entry) && entry.length === 0);
+      })
+      .map(([key, entry]) => [key, lean(entry, key === "restaurant" ? undefined : listed)]),
+  );
 }
 
 export interface PastMessage {
@@ -257,6 +323,30 @@ interface Heard {
   kept: boolean;
 }
 
+/**
+ * Shows the preview that is all the message asks for, without the model. False where words with
+ * no allergen data have to be asked about first, which the model does.
+ */
+async function showPreview(
+  writer: UIMessageStreamWriter,
+  { ctx, requestId }: ReplyOptions,
+  { budget, cleared, shown }: Taken,
+): Promise<boolean> {
+  const started = Date.now();
+  const outcome = await previewWith(ctx, requestId, {}, budget, cleared);
+  if (!outcome.ok && outcome.failure.code === "UNCHECKED_ALLERGENS") return false;
+  const counts = { steps: 0, tool_calls: 1, ms: Date.now() - started };
+  logTurn({ request_id: requestId, outcome: "preview_only", ...counts });
+  show(writer, "preview_order", {}, outcome);
+  // Nothing is offered, so a later "yes" places nothing.
+  await saveMemory(ctx.db, ctx.user.id, requestId, { pending: null, shown });
+  const text = outcome.ok
+    ? previewSummary(outcome.data as unknown as PreviewData)
+    : outcome.failure.error;
+  say(writer, `${text} ${NOT_PLACED}`);
+  return true;
+}
+
 /** Records what the message said to avoid for this order, before anything reads the cart. */
 async function hear({ ctx, message }: ReplyOptions): Promise<Heard> {
   const current = mayLift(message) ? await orderAllergens(ctx.db, ctx.user.id) : [];
@@ -335,13 +425,46 @@ async function converse(
     previous: pending,
     avoid: live?.cart.order_allergens ?? [],
   });
+  const started = Date.now();
+  /** Set once the model has asked for a change, which rules out trying its call again. */
+  let attempted = false;
+  const tokens = { input: 0, output: 0 };
+  /** Why the reply did not finish, for the log. */
+  let failed: { category: Category; status?: number } | null = null;
+  /** This message's reads, until something is changed. */
+  const reads = new Map<string, Promise<object>>();
+  const repeats = new Set<string>();
+  const run = (definition: (typeof MODEL_TOOLS)[number], input: object, id: string) => {
+    if (!READS.has(definition.name)) {
+      attempted ||= CHANGING.has(definition.name);
+      reads.clear();
+      return turn.call(definition, input);
+    }
+    const key = readKey(definition.name, input);
+    const known = reads.get(key);
+    if (known) {
+      repeats.add(id);
+      return known;
+    }
+    const result = turn.call(definition, input).then((output) => {
+      // A failure of ours may well not happen twice.
+      if ((output as Output)?.code === "INTERNAL") reads.delete(key);
+      return output;
+    });
+    reads.set(key, result);
+    return result;
+  };
   const tools: ToolSet = Object.fromEntries(
     MODEL_TOOLS.map((definition) => [
       definition.name,
       tool({
         description: definition.description,
         inputSchema: definition.input,
-        execute: (input) => turn.call(definition, input),
+        execute: (input, { toolCallId }) => run(definition, input as object, toolCallId),
+        toModelOutput: ({ toolCallId, output }) => ({
+          type: "json",
+          value: JSON.parse(JSON.stringify(repeats.has(toolCallId) ? REPEATED : lean(output))),
+        }),
       }),
     ]),
   );
@@ -350,7 +473,7 @@ async function converse(
   let leaked = false;
   const system = instructions(profile, budget, { cleared, live: liveNote(live), now: ctx.now });
   const result = streamText({
-    model,
+    model: retryingOnce(model, () => attempted),
     instructions: system,
     messages: modelMessages(options, shown),
     tools,
@@ -372,7 +495,12 @@ async function converse(
     },
     abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
-    maxRetries: 1,
+    // The one retry there is lives with the model, where it can tell what has happened.
+    maxRetries: 0,
+    onStepEnd: ({ usage }) => {
+      tokens.input += usage.inputTokens ?? 0;
+      tokens.output += usage.outputTokens ?? 0;
+    },
     onError: ({ error }) => console.error(`[${requestId}] genie ${describeError(error)}`),
   });
 
@@ -398,11 +526,24 @@ async function converse(
   const heldWords = new Map<string, string>();
   /** The latest step wrote a call out as words. */
   let wroteCall = false;
-  const emit = (id: string, delta: string) => {
+  const pass = (id: string, delta: string) => {
     if (!checking) speak(id, delta);
     else heldWords.set(id, (heldWords.get(id) ?? "") + delta);
   };
+  /** The unfinished sentence of each part. Text goes out a sentence at a time. */
+  const unsaid = new Map<string, string>();
+  const emit = (id: string, delta: string) => {
+    const sentences = ((unsaid.get(id) ?? "") + delta).split(SENTENCE_END);
+    unsaid.set(id, sentences.pop()!);
+    for (const sentence of sentences) if (!NARRATION.test(sentence)) pass(id, sentence);
+  };
+  const finish = (id: string) => {
+    const rest = unsaid.get(id);
+    unsaid.delete(id);
+    if (rest && !NARRATION.test(rest)) pass(id, rest);
+  };
   const release = (id: string) => {
+    finish(id);
     const words = heldWords.get(id);
     if (words === undefined) return;
     heldWords.delete(id);
@@ -414,7 +555,10 @@ async function converse(
     sendStart: false,
     sendFinish: false,
     sendReasoning: false,
-    onError: () => SORRY,
+    onError: (error) => {
+      failed = classify(error);
+      return failureText[failed.category];
+    },
   });
   /** A refusal in the app's words. */
   const refusal = () => {
@@ -425,15 +569,33 @@ async function converse(
   };
   /** Said before an error, which is the last thing the browser reads. */
   const explain = () => {
+    for (const id of [...unsaid.keys()]) finish(id);
     const why = reply.trim() ? null : refusal();
     if (why) say(writer, why);
   };
+  let toolCalls = 0;
+  const log = (outcome: TurnLog["outcome"]) =>
+    logTurn({
+      request_id: requestId,
+      outcome,
+      ...(failed as { category: Category; status?: number } | null),
+      model: typeof model === "string" ? model : model.modelId,
+      steps,
+      tool_calls: toolCalls,
+      ms: Date.now() - started,
+      ...(tokens.input + tokens.output > 0 && {
+        input_tokens: tokens.input,
+        output_tokens: tokens.output,
+      }),
+    });
   for await (const chunk of chunks) {
+    if (chunk.type === "tool-input-available") toolCalls += 1;
     if (chunk.type === "abort") {
       broken = true;
       console.error(`[${requestId}] genie ${signal?.aborted ? "stopped" : "timed out"}`);
+      if (!signal?.aborted) failed = { category: "timeout" };
       explain();
-      writer.write({ type: "error", errorText: SORRY });
+      writer.write({ type: "error", errorText: failureText[signal?.aborted ? "internal" : "timeout"] });
       continue;
     }
     if (chunk.type === "error") {
@@ -478,13 +640,15 @@ async function converse(
   if (leaked && !broken) {
     broken = true;
     console.error(`[${requestId}] genie sent a tool call as text`);
+    failed = { category: "provider" };
     explain();
-    writer.write({ type: "error", errorText: SORRY });
+    writer.write({ type: "error", errorText: failureText.provider });
   }
 
   // The browser stops reading at an error, so the question would never be seen. Nothing is
   // left for a "yes" to accept.
   if (broken || signal?.aborted) {
+    log(signal?.aborted ? "stopped" : "error");
     await saveMemory(ctx.db, ctx.user.id, requestId, { pending: null, shown: [] });
     return;
   }
@@ -503,6 +667,7 @@ async function converse(
     .join(" ");
   if (closing) say(writer, closing);
   else if (silent) say(writer, NO_REPLY);
+  log("ok");
 }
 
 export function genieReply(options: ReplyOptions) {
@@ -528,13 +693,21 @@ export function genieReply(options: ReplyOptions) {
         // The dishes last named can still be pointed at. No offer survives.
         await saveMemory(ctx.db, ctx.user.id, requestId, { pending: null, shown: memory.shown });
         say(writer, unchangedNote(options.profile.allergens, live, heard.kept));
-      } else {
+      } else if (!previewOnly(options.message) || !(await showPreview(writer, options, memory))) {
         await converse(writer, options, memory, live, heard);
       }
       writer.write({ type: "finish", finishReason: "stop" });
     },
     onError: (error) => {
       console.error(`[${requestId}] genie ${describeError(error)}`);
+      logTurn({
+        request_id: requestId,
+        outcome: "error",
+        category: "internal",
+        steps: 0,
+        tool_calls: 0,
+        ms: 0,
+      });
       return SORRY;
     },
   });

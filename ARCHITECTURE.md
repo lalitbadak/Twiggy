@@ -42,9 +42,9 @@ Genie calls the tool layer inside the same process, not over the MCP protocol. I
 | `lib/commerce/` | Search, menus, carts, orders, safety rules, delivery timing |
 | `lib/tools/` | The 12 tool definitions, strict output schemas, one runner |
 | `lib/mcp/` | MCP server and HTTP handling |
-| `lib/genie/` | Chat loop, guard, intent reading, server-side memory, prompt |
+| `lib/genie/` | Chat loop, guard, intent reading, server-side memory, prompt, model failures and turn logs |
 | `lib/auth/` | Passwords, tokens, rate limits, the eval token endpoint |
-| `lib/voice/` | Speech in and out for the chat, and the `/api/stt` and `/api/tts` handlers |
+| `lib/voice/` | Speech in and out for the chat, Devanagari to Roman letters, and the `/api/stt` and `/api/tts` handlers |
 | `lib/db/` | Schema, migrations, seeding |
 | `app/`, `components/` | REST routes and the web screens |
 
@@ -76,7 +76,7 @@ A request or a model can add restrictions. It can never remove one from the prof
 | Diet | `veg`: veg dishes only. `jain`: dishes flagged Jain friendly. `eggetarian`: everything but non-veg. `nonveg`: all |
 | City | Only the profile's city. Other cities are refused |
 | Closed restaurants | `is_open = false` is always refused. Opening hours too when `ENFORCE_OPENING_HOURS=true` |
-| Stated budget | `preview_order` refuses a total above `budget`. In Genie the server reads the budget from the chat and also refuses adds above it |
+| Stated budget | `preview_order` refuses a total above `budget`. In Genie the server reads the budget from the chat and also refuses adds above it. `preview_order` and `place_order` hold to that chat budget on the web, REST and MCP too |
 | Profile budget | A warning on the preview, not a cap |
 | Orders above ₹2,000 | `place_order` refuses without `confirm_large_order`. Genie asks twice |
 | Cart limits | One restaurant per cart, at most 50 of a dish |
@@ -112,11 +112,12 @@ sequenceDiagram
 | Cart | Cart version unchanged. Every change raises it, and it never restarts |
 | Address | Delivery address and point unchanged |
 | Prices | Each unit price and the total unchanged |
+| Budget | The total is within the budget last given to Genie |
 | Safety | Diet, allergens, city and closed checks pass against the current profile |
 
 A refusal leaves the confirmation unused and the cart as it was.
 
-**Voiding.** `preview_order` first ends every unused confirmation the user has, in the same transaction, then tries the new preview. So a user who was shown a refusal cannot go on to place what they saw before. Placing a voided id gives `CONFIRMATION_EXPIRED`. Changing diet, allergens, city or address on the Profile page voids them too; a budget change does not. A call the MCP schema rejects never reaches the engine and voids nothing. The cart itself does not change, so the web app asks `GET /api/orders/preview?confirmation_id=` whether the preview on screen is still live and removes its Confirm button if not. That route only reads: `place_order` decides.
+**Voiding.** `preview_order` first ends every unused confirmation the user has, in the same transaction, then tries the new preview. So a user who was shown a refusal cannot go on to place what they saw before. Placing a voided id gives `CONFIRMATION_EXPIRED`. Changing diet, allergens, city or address on the Profile page voids them too; a change to the profile budget does not. Setting or lowering a budget in a Genie chat does. A call the MCP schema rejects never reaches the engine and voids nothing. The cart itself does not change, so the web app asks `GET /api/orders/preview?confirmation_id=` whether the preview on screen is still live and removes its Confirm button if not. That route only reads: `place_order` decides.
 
 - **One cart, one writer at a time.** Every cart change and placement takes a row lock (`SELECT ... FOR UPDATE`), so two calls for one user run one after the other.
 - **Cancel** is one conditional update, so it cannot race the order leaving for delivery.
@@ -130,22 +131,29 @@ For each message the server:
 2. Takes the pending offer from the last turn and reads the live cart and recent orders.
 3. If the message is a "yes" to that offer, carries it out in code. No model call.
 4. If the message asks to change a restriction and nothing changes, says so itself. No model call.
-5. Otherwise runs the model with 11 tools (never `place_order`), up to 6 steps and 45 seconds. The last step is given no tools, so it has to answer. Once two searches in a reply have found nothing, later steps have no search tool. The instructions state the time in India and the meal it is near (`lib/genie/time.ts`), from the same clock the engine uses.
+5. If the message only asks for the preview without ordering ("sirf preview dikhao", "place mat karna"), shows it, with no question after it. No model call, unless the cart holds an allergen the data cannot check.
+6. Otherwise runs the model with 11 tools (never `place_order`), up to 6 steps and 45 seconds. The last step is given no tools, so it has to answer. Once two searches in a reply have found nothing, later steps have no search tool. The instructions state the time in India and the meal it is near (`lib/genie/time.ts`), from the same clock the engine uses.
+
+**Lean turns.** `search_restaurants`, `get_menu`, `get_profile` or `view_cart` called again with the same arguments, with no other tool in between, is answered from the first call, and the model gets a one-line note instead of the same data. Empty fields, and each dish's repeat of its restaurant id, are left out of what the model reads. The screen still gets the full result.
 
 **When it acts and when it asks.** The model may request any change. The guard runs it only if the user's own message asked for exactly that change: the dish named (or picked by its place in the last list), the quantity stated if not one. Anything else is held: the change is rehearsed in a transaction that is rolled back, and if it would succeed, the app writes the question itself ("Add 1 × ... ? Reply yes.").
 
 - **Read-only guard.** Questions, browsing and hypotheticals ("what's in my cart?", "maybe add one") never count as asking for a change.
+- **Dish variants.** "Fruit Custard (Special)" is never swapped for another variant, with or without its brackets, and a plain name means the plain dish. Where one restaurant sells it twice at different prices, the app asks which price and shows no preview until told. A price in the message ("at ₹124") settles it.
 - **Atomic swaps.** In "replace X with Y", the removal waits and commits in the same transaction as the add. If the add is refused, nothing is removed.
 - **Multi-step requests.** "Add it and show me the preview" survives a confirmation: the offer remembers the preview and runs it after the change.
 - **Live state.** Each turn the model gets the current cart, with diet flags and allergens, and the last 3 orders, as data. Changes made with the app's buttons are therefore seen.
 - **Offers expire.** An offer belongs to one chat, is answered only by the next message, lasts 10 minutes, and goes stale if the cart or profile changes.
+- **No narration.** Sentences such as "Let me check the menu." are dropped from the reply, which streams sentence by sentence.
 - **Failures.** A broken or timed-out stream leaves nothing for a later "yes". A turn where the model says nothing gets the app's own words, such as why a change was refused, or a fallback message.
+- **Model errors.** They are told apart as rate limit, timeout or service fault, and the message says that the Restaurants page and cart still work. One more try is made only for a passing error that is not a 429, and never after a tool that changes the cart or an order has been called.
+- **Turn log.** One JSON line per reply that ran the model or showed a preview: outcome, error kind and status, model, steps, tool calls, time and tokens. No message text, name, address or key.
 
 ## Voice
 
 Voice sits outside Genie. What is spoken becomes text in the message box, so the chat request is the same whether it was typed or spoken.
 
-- **Speech in** (`record.ts`, `stt.ts`): press the mic, speak, press again. The browser records up to 30 seconds and posts the file to `/api/stt`, which takes a signed-in user only, accepts up to 3 MB and asks ElevenLabs `scribe_v2` for the words, with no language named, so a speaker can mix English and Hindi. A transcript in Urdu script is asked for once more as Hindi, because the app reads Latin and Devanagari letters. The key stays on the server, and the app does not store the recording. The words only go into the message box. Nothing is sent until the user presses Send, so a misheard "yes" confirms nothing.
+- **Speech in** (`record.ts`, `stt.ts`): press the mic, speak, press again. The browser records up to 30 seconds and posts the file to `/api/stt`, which takes a signed-in user only, accepts up to 3 MB and asks ElevenLabs `scribe_v2` for the words, with no language named, so a speaker can mix English and Hindi. A transcript in Urdu script is asked for once more as Hindi, and Devanagari is then rewritten in Roman letters (`devanagariToHinglish.ts`), with no model call. If that fails, the raw words are kept. The key stays on the server, and the app does not store the recording. The words only go into the message box. Nothing is sent until the user presses Send, so a misheard "yes" confirms nothing.
 - **Browser recognition** (`listen.ts`): the fallback for speech in, and the only way in a browser that cannot record. It runs in `en-IN`, continuous, so a pause doesn't cut a sentence off. A round ends after 2.5 seconds of silence, or 8 with nothing said, and says why when it hears nothing. With no key, a refused, failed or slow transcription, or past 30 recordings an hour per user, that recording is dropped, the screen asks the user to say it again, and this takes over for five minutes, or until the hourly allowance returns.
 - **Speech out** (`player.ts`, `tts.ts`): off until turned on, and only replies that arrive after that are read. The browser posts the reply to `/api/tts`, which takes a signed-in user only, strips Markdown, links, emojis and ids, cuts at 350 characters and asks ElevenLabs `eleven_flash_v2_5` for MP3. The key stays on the server, and no audio is cached.
 - **Fallback** (`speak.ts`, `text.ts`): with no key, a failed or slow call, or past 20 replies an hour per user, the browser's own voice reads the whole reply, in pieces of up to 170 characters. A stopped, lost or failed reply is not read at all.
@@ -198,9 +206,9 @@ What is **not** protected:
 
 ## Verification
 
-- **Tests:** 1424 unit and integration tests in 26 files, on an in-memory Postgres with a scripted model.
-- **Eval (M6), 2026-12-27 at commit `bba9b80`:** all 40 sample intents with a real model. 38 passed (95%), with 0 constraint violations, 3.52 tool calls per intent, and 4,474 ms average / 12,440 ms p95 per model reply. The run cost $0.036.
-- **Since that run:** #14, #16, #21 and #34 passed with the real model after the fixes for them, before the two-empty-search limit was added.
+- **Tests:** 1816 unit and integration tests in 27 files, on an in-memory Postgres with a scripted model.
+- **Eval (M6), a historical benchmark run of 2026-12-27 at commit `bba9b80`:** all 40 sample intents with a real model. 38 passed (95%), with 0 constraint violations, 3.52 tool calls per intent, and 4,474 ms average / 12,440 ms p95 per model reply. The run cost $0.036.
+- **Since that run:** #14, #16, #21 and #34 passed with the real model after the fixes for them, before the two-empty-search limit was added. The code has changed again and the eval has not been rerun.
 
 The scoring, the two failures and what the numbers leave out are in [README.md](README.md#evaluation-m6).
 

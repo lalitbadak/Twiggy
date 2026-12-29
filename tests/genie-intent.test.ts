@@ -14,6 +14,7 @@ import {
   saysName,
   saysNoOrder,
   saysQuantity,
+  withoutGrammar,
   words,
   type Change,
 } from "@/lib/genie/intent";
@@ -879,7 +880,7 @@ describe("every allergen in a Hinglish list", () => {
     ["sesame aur jhinga se allergy hai", ["sesame", "shellfish"]],
     ["moongfali aur til ki allergy hai", ["peanut", "sesame"]],
     ["sarson aur anda nahi chalta", ["egg", "mustard"]],
-    ["moongfali, mirch aur jhinga se allergy hai", ["peanut", "shellfish"]],
+    ["moongfali, mirch aur jhinga se allergy hai", ["mirch", "peanut", "shellfish"]],
     ["doodh, anda, jhinga se allergy hai", ["dairy", "egg", "shellfish"]],
     ["moongfali se aur jhinga se allergy hai", ["peanut", "shellfish"]],
     ["mujhe allergy hai kaju aur badam se", ["tree_nut"]],
@@ -1169,5 +1170,237 @@ describe("a new allergy named beside a removal is recorded", () => {
   it("records it beside a reset too", () => {
     const read = readAllergies("remove all allergies I am allergic to sesame");
     expect(read).toEqual({ add: ["sesame"], lift: [], kept: true });
+  });
+});
+
+describe("talk about settings, and grammar, is never an allergy (TW-02)", () => {
+  const SAVED = ["peanut", "dairy"];
+  const LIVE =
+    "Bengaluru mein Biryani Express 31 se 1 Fruit Custard (Special) add karo. Is order ka " +
+    "budget ₹300 hai. Mere saved diet aur allergies follow karo, aur order preview dikhao. " +
+    "Abhi order place mat karna.";
+
+  it.each([
+    LIVE,
+    "Mere saved diet aur allergies follow karo.",
+    "Meri diet aur allergy ka dhyan rakhna.",
+    "Follow my existing diet and allergies.",
+    "Meri current allergies kya hain?",
+    "Respect all my saved restrictions.",
+    "मेरी पुरानी एलर्जी का ध्यान रखना।",
+    "Do not change my allergies.",
+    "meri diet allergies follow karo",
+    "diet + allergies follow karo",
+    "meri diet plus allergies dekhna",
+    "meri diet aur apni allergies",
+    "diet ke saath allergies bhi dekhna",
+    "my dietary allergies",
+    "dhyan rakhna allergy ka",
+    "follow karo allergies",
+    "consider allergies",
+    "wahi allergies",
+    "jo allergies hain unka dhyan rakhna",
+    "uski allergy ka dhyan",
+    "profile me allergies dekho",
+    "profile mein allergies dekho",
+    "lekin allergies ka dhyan",
+    "but allergies matter",
+    "also allergies check karo",
+    "note allergies",
+    "meri diet ya allergy badlo mat",
+    "diet par allergy ka dhyan",
+    "डाइट और एलर्जी का ध्यान रखना",
+    "डाइट की एलर्जी",
+    "सब से एलर्जी",
+    "लेकिन एलर्जी का ध्यान रखना",
+  ])("records nothing from %j", (message) => {
+    expect(readAllergies(message, SAVED)).toBeNull();
+  });
+
+  it.each<[string, string[]]>([
+    ["Mujhe peanut aur dairy se allergy hai.", ["dairy", "peanut"]],
+    ["Mere dost ko sesame se allergy hai.", ["sesame"]],
+    ["Mujhe gluten ya peanut nahi chahiye.", ["gluten", "peanut"]],
+    ["मुझे दूध और मूंगफली से एलर्जी है।", ["dairy", "peanut"]],
+    ["I am allergic to sesame and dairy.", ["dairy", "sesame"]],
+    ["My friend is allergic to kiwi for this order only.", ["kiwi"]],
+    ["sesame and kiwi allergy", ["kiwi", "sesame"]],
+    ["til se allergy hai", ["til"]],
+    ["mujhe aam se allergy hai", ["aam"]],
+    ["mujhe dal se allergy hai", ["dal"]],
+    ["baingan ki allergy hai", ["baingan"]],
+    ["I have a strawberry allergy", ["strawberry"]],
+    ["I am allergic to both peanuts and dairy", ["dairy", "peanut"]],
+    ["I am allergic to either egg or soy", ["egg", "soy"]],
+    ["I am allergic to both sesame and kiwi", ["kiwi", "sesame"]],
+    ["I am allergic to diet coke", ["coke"]],
+    ["I am allergic to sab nuts", ["peanut", "tree_nut"]],
+    ["I am allergic to sesame aur kiwi", ["kiwi", "sesame"]],
+    ["I am allergic to sesame ya kiwi", ["kiwi", "sesame"]],
+  ])("still reads %j", (message, add) => {
+    expect(readAllergies(message)?.add.sort()).toEqual(add);
+  });
+
+  it.each<[string, string, string]>([
+    ["Remove peanut but keep dairy.", "peanut", "dairy"],
+    ["remove dairy but keep the peanut allergy", "dairy", "peanut"],
+  ])("%j takes off only the first", (message, gone, stays) => {
+    const read = readAllergies(message, SAVED);
+    expect(read?.lift).toEqual([gone]);
+    expect(read?.add).not.toContain(gone);
+    expect(read?.lift).not.toContain(stays);
+  });
+
+  it("reads no removal where what is kept is a dish, or nothing is on the list", () => {
+    expect(readAllergies("remove the egg but keep the fish curry", ["egg", "fish"])).toBeNull();
+    expect(readAllergies("Remove peanut but keep dairy.")).toBeNull();
+  });
+
+  it("drops grammar stored before the fix, and keeps every food", () => {
+    const stored = ["aur", "ya", "diet", "डाइट", "सब", "sesame", "kiwi", "peanut", "aam", "dal"];
+    expect(withoutGrammar(stored)).toEqual(["sesame", "kiwi", "peanut", "aam", "dal"]);
+  });
+});
+
+describe("a stated allergy is not dropped for saying how much of it (TW-02B)", () => {
+  it.each<[string, string[]]>([
+    ["I am allergic to all nuts", ["peanut", "tree_nut"]],
+    ["Avoid all nuts in this order", ["peanut", "tree_nut"]],
+    ["No nuts please", ["peanut", "tree_nut"]],
+    ["I am allergic to any nuts", ["peanut", "tree_nut"]],
+    ["I am allergic to all the nuts", ["peanut", "tree_nut"]],
+    ["I am allergic to every nut", ["peanut", "tree_nut"]],
+    ["I am allergic to all kinds of nuts", ["peanut", "tree_nut"]],
+    ["allergic to all types of nuts", ["peanut", "tree_nut"]],
+    ["allergic to some nuts", ["peanut", "tree_nut"]],
+    ["avoid every kind of nut", ["peanut", "tree_nut"]],
+    ["I am allergic to peanuts", ["peanut"]],
+    ["I am allergic to all peanuts", ["peanut"]],
+    ["I am allergic to tree nuts", ["tree_nut"]],
+    ["I am allergic to all tree nuts", ["tree_nut"]],
+    ["no peanuts", ["peanut"]],
+    ["tree nut allergy", ["tree_nut"]],
+    ["I am allergic to all dairy", ["dairy"]],
+    ["I am allergic to all kinds of kiwi", ["kiwi"]],
+    ["I am allergic to coconut", ["coconut"]],
+  ])("%j", (message, add) => {
+    expect(readAllergies(message)?.add.sort()).toEqual(add);
+  });
+
+  it.each(["I like nutty flavor", "no coconut"])("records nothing from %j", (message) => {
+    expect(readAllergies(message)).toBeNull();
+  });
+});
+
+describe("every food listed before the word allergy is recorded (TW-02B)", () => {
+  it.each<[string, string[]]>([
+    ["kiwi aur sesame se allergy hai", ["kiwi", "sesame"]],
+    ["Mujhe sesame, kiwi aur mustard se allergy hai", ["kiwi", "mustard", "sesame"]],
+    ["peanut aur sesame se allergy hai", ["peanut", "sesame"]],
+    ["sesame aur peanut se allergy hai", ["peanut", "sesame"]],
+    ["kiwi aur peanut se allergy hai", ["kiwi", "peanut"]],
+    ["kiwi ya mango se allergy hai", ["kiwi", "mango"]],
+    ["mujhe kiwi aur kaju se allergy hai", ["kiwi", "tree_nut"]],
+    ["mere dost ko kiwi aur mango se allergy hai", ["kiwi", "mango"]],
+    ["kiwi, mango se allergy hai", ["kiwi", "mango"]],
+    ["I have a kiwi and mango allergy", ["kiwi", "mango"]],
+    ["kiwi and a mango allergy", ["kiwi", "mango"]],
+    ["kiwi, mango and peanut allergy", ["kiwi", "mango", "peanut"]],
+    ["kiwi, mango allergies", ["kiwi", "mango"]],
+    ["कीवी और आम से एलर्जी है", ["आम", "कीवी"]],
+  ])("%j", (message, add) => {
+    expect(readAllergies(message)?.add.sort()).toEqual(add);
+  });
+
+  it.each([
+    "add dosa and peanut allergy hai",
+    "one dosa and peanut allergy",
+    "add one masala dosa, peanut allergy",
+    "Masala dosa, peanut allergy",
+    "Biryani, peanut allergy",
+    "paneer tikka add karo aur peanut se allergy hai",
+    "mere saved diet aur peanut allergy ka dhyan rakhna",
+    "mera budget aur peanut se allergy yaad rakhna",
+    "I am veg, and peanut allergy",
+    "thanks, peanut se allergy hai",
+  ])("records only the peanut from %j", (message) => {
+    expect(readAllergies(message)?.add).toEqual(["peanut"]);
+  });
+
+  it("records no word for older and newer settings", () => {
+    expect(readAllergies("mere purane aur naye allergies")).toBeNull();
+  });
+
+  it("adds no food to a list that is denied", () => {
+    const read = readAllergies("I don't have a kiwi or mango allergy");
+    expect(read?.add ?? []).not.toContain("kiwi");
+  });
+});
+
+describe("an allergy named after the word (TW-02C)", () => {
+  it.each<[string, string[]]>([
+    ["my allergy is nuts", ["peanut", "tree_nut"]],
+    ["my allergies are all nuts", ["peanut", "tree_nut"]],
+    ["my allergies are peanuts and dairy", ["dairy", "peanut"]],
+    ["allergies: peanut", ["peanut"]],
+    ["allergy: peanut, dairy", ["dairy", "peanut"]],
+    ["Allergies: gluten, dairy, and shellfish", ["dairy", "gluten", "shellfish"]],
+    ["allergies: sesame", ["sesame"]],
+    ["allergy: kiwi, peanut", ["kiwi", "peanut"]],
+    ["meri allergy peanut hai", ["peanut"]],
+    ["meri allergy dairy aur peanut hai", ["dairy", "peanut"]],
+    ["mere allergies dairy aur peanut hain", ["dairy", "peanut"]],
+    ["meri allergy peanut hai aur dairy bhi", ["dairy", "peanut"]],
+    ["meri allergy hai peanut", ["peanut"]],
+    ["मेरी एलर्जी मूंगफली है", ["peanut"]],
+    ["my allergy is to peanuts", ["peanut"]],
+    ["my allergy is sesame", ["sesame"]],
+    ["my allergies are kiwi and peanuts", ["kiwi", "peanut"]],
+    ["my allergy is peanut, can you add a dosa?", ["peanut"]],
+    ["my allergy is peanut and add paneer tikka", ["peanut"]],
+    ["meri allergy peanut hai aur paneer tikka add karo", ["peanut"]],
+    ["my allergy is peanut, not dairy", ["peanut"]],
+    ["my allergy is peanut and dairy is fine", ["peanut"]],
+    ["my allergy is peanut, help", ["peanut"]],
+    ["allergies: passion fruit, peanut", ["passion fruit", "peanut"]],
+    ["allergies: kiwi, passion fruit", ["kiwi", "passion fruit"]],
+    ["my allergies are kiwi fruit and peanuts", ["kiwi fruit", "peanut"]],
+  ])("records %j", (message, add) => {
+    expect(readAllergies(message)?.add.sort()).toEqual(add);
+  });
+
+  it.each([
+    "my allergy is acting up",
+    "my allergy is severe",
+    "my allergy is mild",
+    "my allergy is bad",
+    "my allergy is worse",
+    "my allergy is better",
+    "my allergy is gone",
+    "my allergy is fine",
+    "my allergies are saved",
+    "my allergies are saved in my profile",
+    "my allergies are already in my profile",
+    "my allergies are already set",
+    "my allergies are unchanged",
+    "my allergies are in my profile",
+    "what are my allergies?",
+    "meri allergy kya hai?",
+    "meri allergy kya hai",
+    "do my allergies include peanuts?",
+    "is my allergy list: peanut?",
+    "allergies: none",
+    "allergies: nil",
+    "allergies: n/a",
+    "my allergy is not dairy",
+    "no allergies",
+    "meri allergy ka dhyan rakhna",
+    "meri saved diet aur allergy follow karo",
+    "allergy: carry medicine",
+    "my allergy is acting up, paneer tikka please",
+    "my allergies are acting up and dairy is fine",
+    "my allergies are getting worse, help",
+  ])("records nothing from %j", (message) => {
+    expect(readAllergies(message)?.add ?? []).toEqual([]);
   });
 });

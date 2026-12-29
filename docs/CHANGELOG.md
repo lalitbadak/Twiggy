@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-29: dish variants, chat budget, Genie efficiency, model failures and voice text
+
+- A dish variant is kept as asked: "Fruit Custard (Special)" is never swapped for another. A plain name means the plain dish, and where a restaurant sells it at two prices Genie asks which. Exact name matches are listed first within the 5 dishes a search returns, and "restaurant name plus dish" now finds the dish in one search.
+- A budget set or lowered in chat voids unused confirmation ids, and `preview_order` and `place_order` hold to it on Genie, the web and MCP. It uses the budget of the chat last written in. No schema or MCP contract change.
+- Genie answers a preview-only Hinglish request without the model, answers a repeated read from the first call, sends the model leaner tool results and drops "Let me search..." sentences. Replies now stream sentence by sentence.
+- No retry after a 429 or after a changing tool; otherwise one retry for a passing error. Errors are named (rate limit, timeout, service fault), and each reply logs counts with no user text.
+- `/api/stt` rewrites Devanagari in Roman letters (`lib/voice/devanagariToHinglish.ts`, no new package). One existing test expected Devanagari and was changed.
+- Because of that rewrite, a spoken Hindi "budget hata do" or allergy removal now takes effect, as typed Hinglish does. Typed Devanagari still lifts neither.
+- Two existing tests now say the price in "add fruit custard", since that name has two prices at R007.
+- `typecheck`, `lint` and `test` (1816 passed in 27 files) passed. `build` and the end-to-end suite were not run. No live OpenRouter, ElevenLabs or production database call.
+
+## 2026-12-29: allergies no longer invented or dropped (TW-02, TW-02B, TW-02C)
+
+- Grammar and talk about saved settings ("aur", "mere saved diet aur allergies") are no longer recorded as allergies, and such words stored earlier are dropped on reading.
+- "all nuts" and "every kind of nut" are now recorded, as is every food listed before the word "allergy".
+- Foods named after it are read in "my allergy is nuts", "meri allergy peanut hai" and "allergies: kiwi, dairy".
+- "Remove peanut but keep dairy" lifts only the peanut.
+- Parser hardening ends here. Known limit: "my allergy is kiwi" records nothing, while "I'm allergic to kiwi" records it.
+
 ## 2026-12-28: budgets written in Devanagari
 
 - Speech to text writes Hindi in Devanagari, so Genie now reads budgets in that script ("300 के अंदर", "तीन सौ रुपये के अंदर", "500 तक", "बजट 300"), including Hindi numbers with सौ and हज़ार and Devanagari digits. Times, distances and quantities are not read as money.

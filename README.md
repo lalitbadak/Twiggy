@@ -93,7 +93,7 @@ mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_to_cart
 mcp '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"preview_order","arguments":{}}}'
 ```
 
-`preview_order` returns a `confirmation_id`. It lasts 10 minutes, works once, and stops working if the cart changes. Any new preview attempt, even a refused one, voids the earlier unused ids, whichever client made them: placing one gives `CONFIRMATION_EXPIRED`. A call rejected for arguments outside the MCP schema never runs, so it voids nothing.
+`preview_order` returns a `confirmation_id`. It lasts 10 minutes, works once, and stops working if the cart changes. Any new preview attempt, even a refused one, voids the earlier unused ids, whichever client made them: placing one gives `CONFIRMATION_EXPIRED`. A call rejected for arguments outside the MCP schema never runs, so it voids nothing. A budget told to Genie counts here too: setting or lowering it voids the unused ids, and `preview_order` and `place_order` refuse a total above it with `OVER_BUDGET`.
 
 ```bash
 mcp '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"place_order","arguments":{"confirmation_id":"PASTE_CONFIRMATION_ID"}}}'
@@ -118,7 +118,7 @@ mcp '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"track_order
 
 All 40 sample intents in `data/intents.json`, run end to end through Genie and a real model. Full transcripts are in [docs/eval-results.json](docs/eval-results.json).
 
-Run on 2026-12-27 at commit `bba9b80`, model `deepseek/deepseek-v4-flash-0731` through OpenRouter:
+A historical benchmark run, not a measurement of the current code: 2026-12-27 at commit `bba9b80`, model `deepseek/deepseek-v4-flash-0731` through OpenRouter.
 
 | Metric | All 40 intents | #1 to #25 |
 |---|---|---|
@@ -147,7 +147,7 @@ Two other replies ran out of output tokens, and one of them (#21) was cut off in
 - Genie no longer calls `get_profile` for the profile it already has.
 - After two searches find nothing, the search tool is withdrawn and Genie answers (#34).
 
-#14, #16, #21 and #34 were rerun with the real model and all four passed, one run each. That was before the two-search limit was added, which has been tested only with a scripted model. The table above, from `bba9b80`, is the latest full 40-intent measurement. The app has changed since.
+#14, #16, #21 and #34 were rerun with the real model and all four passed, one run each. That was before the two-search limit was added, which has been tested only with a scripted model. The table above, from `bba9b80`, is the last full 40-intent run. The app has changed since and the eval has not been rerun, so there are no figures for the current code.
 
 **Reproduce** (needs `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, no database):
 
@@ -210,7 +210,7 @@ Seeding again is safe: it updates the catalog in place.
 
 | Suite | Count | Command | Needs |
 |---|---|---|---|
-| Unit and integration (Vitest) | 1467 tests in 26 files | `npm test` | Nothing: in-memory Postgres, scripted model |
+| Unit and integration (Vitest) | 1816 tests in 27 files | `npm test` | Nothing: in-memory Postgres, scripted model |
 | End to end (Playwright, Chromium) | 16 tests | `npm run build`, then `npm run test:e2e` | The database in `.env.local`. Run `npx playwright install chromium` once |
 
 The end-to-end suite creates one temporary user and removes it. Genie's replies are stubbed, so no paid model is called. Also available: `npm run typecheck` and `npm run lint`.
@@ -222,9 +222,12 @@ The end-to-end suite creates one temporary user and removes it. Genie's replies 
 - Delivery goes to the centre of the city. The address is stored but not geocoded. Delivery time is preparation plus straight-line travel at an assumed 20 km/h.
 - Over MCP the server requires a valid `confirmation_id` from a preview, but it cannot verify that a person said yes. The same holds for `confirm_large_order`. In Genie the server itself asks.
 - Genie's guard reads words, not meaning, so it sometimes asks for an extra "yes", for example when two restaurants sell a dish with the same name.
+- Where one restaurant sells two dishes of one name at different prices, Genie asks which price. Two with the same name and price are treated as one.
+- A budget told to Genie is the one from the chat you last wrote in. It also caps web and MCP previews and orders until you say "no budget", name a higher one, or write in a chat that has none. Only chat can change it.
+- An allergy to a food outside the seven tags is read only in some wordings: "I'm allergic to kiwi" and "kiwi allergy" are recorded, "my allergy is kiwi" is not. Check that the cart shows it.
 - What Genie says in its own words, such as describing an order's status, is guided by the prompt and not checked by code.
 - Dishes are tagged with seven allergens, and `fish` is matched by dish name. For any other word there is no data, and the user has to accept that before ordering.
-- English first. Hinglish approvals, budgets, allergies and two diet phrases are read in code. In Devanagari only allergy words (Hindi ones, and English ones as speech to text may write them), budgets and a plain yes are read, so an allergy is lifted, and a budget dropped, in English or Roman letters. Hinglish replies depend on the model, and none of this is covered by the eval.
+- English first. Hinglish approvals, budgets, allergies, preview-only requests and two diet phrases are read in code. In Devanagari only allergy words (Hindi ones, and English ones as speech to text may write them), budgets and a plain yes are read, so an allergy is lifted, and a budget dropped, in English or Roman letters. That is about typed text: a voice transcript is rewritten in Roman letters first, so a spoken Hindi removal does take effect once you press Send. Hinglish replies depend on the model, and none of this is covered by the eval.
 - Time-of-day suggestions are guidance in the prompt: the server states the Indian time, and the model picks the dishes.
-- Voice is on the web only. Press the mic, speak, and press it again (30 seconds at most). The recording goes through `POST /api/stt` to ElevenLabs Scribe (`scribe_v2`), with no language named, so English and Hindi can be mixed: at most 3 MB, and 30 recordings an hour per user. Without a key, past that limit, or if ElevenLabs refuses or times out, that recording is dropped, the screen asks you to say it again, and the browser's own speech recognition takes over for a while. It is set to Indian English, and Chrome sends its audio to Google. A browser that cannot record uses it from the start, and one with neither shows the mic disabled. Spoken words only fill the message box, and you press Send. With voice replies on, a reply's text goes through `POST /api/tts` to ElevenLabs (Flash v2.5): at most 350 characters, ids removed, 20 replies an hour per user. Past that, without a key, or if the call fails, the browser's own voice reads the reply. Leaving the screen stops the mic and the voice, and so does a reload or closing the tab (`pagehide`). It was tested with stand-ins for ElevenLabs and for the browser's speech and recording, and once against each live ElevenLabs service, with a computer-made clip for speech in. No real microphone was used.
+- Voice is on the web only. Press the mic, speak, and press it again (30 seconds at most). The recording goes through `POST /api/stt` to ElevenLabs Scribe (`scribe_v2`), with no language named, so English and Hindi can be mixed: at most 3 MB, and 30 recordings an hour per user. Devanagari in the transcript is then rewritten in Roman letters by a word list and spelling rules, with no model call. It can misspell a rarer word, so read the box before you send. Without a key, past that limit, or if ElevenLabs refuses or times out, that recording is dropped, the screen asks you to say it again, and the browser's own speech recognition takes over for a while. It is set to Indian English, and Chrome sends its audio to Google. A browser that cannot record uses it from the start, and one with neither shows the mic disabled. Spoken words only fill the message box, and you press Send. With voice replies on, a reply's text goes through `POST /api/tts` to ElevenLabs (Flash v2.5): at most 350 characters, ids removed, 20 replies an hour per user. Past that, without a key, or if the call fails, the browser's own voice reads the reply. Leaving the screen stops the mic and the voice, and so does a reload or closing the tab (`pagehide`). It was tested with stand-ins for ElevenLabs and for the browser's speech and recording, and once against each live ElevenLabs service, with a computer-made clip for speech in. No real microphone was used.
 - Not built: group orders, preferences learned from past orders, pushed live tracking.

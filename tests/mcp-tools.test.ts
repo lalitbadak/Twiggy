@@ -15,6 +15,7 @@ import type { OrderView, PreviewData } from "@/lib/commerce/orders";
 import type { MenuData, SearchData } from "@/lib/commerce/search";
 import type { Db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
+import { takeMemory } from "@/lib/genie/state";
 import {
   createCatalogDb,
   descriptionsIn,
@@ -469,5 +470,26 @@ describe("what the tool list promises", () => {
     expect(cart.order_allergens).toEqual(["peanut"]);
     const reply = await call(client, "add_to_cart", { dish_id: PEANUT });
     expect(JSON.parse(reply.text)).toMatchObject({ code: "ALLERGEN_CONFLICT" });
+  });
+});
+
+describe("a budget given to Genie after a preview (TW-01)", () => {
+  it("binds the MCP client too", async () => {
+    const { user, client } = await signedIn({ allergens: [] });
+    await client.listTools();
+    await data<CartView>(client, "add_to_cart", { dish_id: DOSA });
+    const first = await data<PreviewData>(client, "preview_order");
+    await takeMemory(db, user.id, "chat-1", "turn-1", "budget 200");
+
+    const placed = await call(client, "place_order", {
+      confirmation_id: first.confirmation_id,
+    });
+    expect(JSON.parse(placed.text)).toMatchObject({ code: "CONFIRMATION_EXPIRED" });
+    const again = await call(client, "preview_order");
+    expect(JSON.parse(again.text)).toMatchObject({ code: "OVER_BUDGET" });
+
+    await takeMemory(db, user.id, "chat-1", "turn-2", "no budget");
+    const fresh = await data<PreviewData>(client, "preview_order");
+    await data<OrderView>(client, "place_order", { confirmation_id: fresh.confirmation_id });
   });
 });
